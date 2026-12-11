@@ -45,6 +45,11 @@ the first that starts with `~` or holds `{`, a `cwd` outside the workspace, or n
 replaced shlex on 2026-11-17 (owner decision): what it does not read is `unknown`, which agent_default asks
 the person about.
 
+The shell expands an unquoted pattern on the disk and passes a quoted one as typed, which the words alone do not
+show. So the call of a Bash command carries `literal`, the positions of the words that hold a pattern character with
+every one of them quoted (`literal_words`), when there is any. The classifier reads a bare pattern given to `find` as
+`mutating` and a literal one as typed (argv_reading.expansion_hazard).
+
 **The hazard scan.** A Bash command that reads unknown is not left at that: `hazard_scan` looks at its raw text
 for evidence of a hazard, by rules simple enough to state and prove (formal/Classifier/Scan.lean), and when it
 finds any the reading carries it, so the refusal rules fire before the unclassifiable escalation. The text is
@@ -189,6 +194,53 @@ def split_plain(command: str) -> Optional[List[str]]:
     return words
 
 
+def split_marked(command: str) -> Optional[List[Tuple[str, bool]]]:
+    """`split_plain` with each word marked by whether a pattern character of it stood outside quotes, where the shell
+    expands it against the disk (formal/Classifier/Hook.lean, splitMarkedGo)."""
+    words: List[Tuple[str, bool]] = []
+    word: Optional[Tuple[str, bool]] = None
+    at, size = 0, len(command)
+    while at < size:
+        char = command[at]
+        if char in BLANKS:
+            if word is not None:
+                words.append(word)
+                word = None
+            at += 1
+        elif char in PLAIN:
+            text, bare = word or ("", False)
+            word = (text + char, bare or char in classifier.GLOB_CHARS)
+            at += 1
+        elif char in "'\"":
+            close = command.find(char, at + 1)
+            if close < 0:
+                return None
+            quoted = command[at + 1:close]
+            if any(c not in QUOTED | {"'\"".replace(char, "")} for c in quoted):
+                return None
+            text, bare = word or ("", False)
+            word = (text + quoted, bare)
+            at = close + 1
+        else:
+            return None
+    if word is not None:
+        words.append(word)
+    return words
+
+
+def literal_words(command: Any) -> List[int]:
+    """The positions of the words of a Bash command that hold a pattern character with every one of them quoted, so
+    the shell passes the word as typed and never expands it. None unless the marked split gives exactly the words of
+    `split_plain`, so a disagreement between the two marks nothing literal."""
+    if not isinstance(command, str):
+        return []
+    words, marked = split_plain(command), split_marked(command)
+    if words is None or marked is None or [text for text, _bare in marked] != words:
+        return []
+    return [position for position, (text, bare) in enumerate(marked)
+            if not bare and any(char in classifier.GLOB_CHARS for char in text)]
+
+
 def _first_path(tool_input: Mapping[str, Any]) -> Optional[Any]:
     for key in _PATH_KEYS:
         if key in tool_input:
@@ -281,7 +333,10 @@ def _call(hook_input: Any, workspace: str) -> Dict[str, Any]:
         return _list_call(name, tool_input, cwd)
     if name == "Bash":
         argv = _bash_argv(tool_input.get("command"), cwd, workspace)
-        return {"tool": "run_command", "args": {"argv": argv}} if argv else _unknown()
+        if not argv:
+            return _unknown()
+        literal = literal_words(tool_input.get("command"))
+        return {"tool": "run_command", "args": {"argv": argv, "literal": literal} if literal else {"argv": argv}}
     return _unknown()
 
 

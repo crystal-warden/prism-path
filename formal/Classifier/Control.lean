@@ -99,6 +99,36 @@ theorem classify_control {disk : Str → Disk} {remotes : List Str} {call : J} {
   rw [classify_eq]
   exact merge_control (List.mem_map_of_mem hp) (pathFacts_control disk hok hc) _
 
+theorem mergePaths_control_keeps (fs : List PathFacts) : ∀ (r : Reading), r.pathControl = true →
+    (mergePaths r fs).pathControl = true := by
+  induction fs with
+  | nil => intro r h; simpa [mergePaths] using h
+  | cons f fs ih =>
+    intro r h
+    show (mergePaths (mergeOne r f) fs).pathControl = true
+    exact ih _ (by simp [mergeOne, h])
+
+/-- A reading the plan marks as control, before any path fact is merged, keeps the mark. -/
+theorem classify_plan_control {disk : Str → Disk} {remotes : List Str} {call : J}
+    (h : (plan remotes call).1.pathControl = true) : (classify disk remotes call).pathControl = true := by
+  rw [classify_eq]
+  exact mergePaths_control_keeps _ _ h
+
+/-- **A git command that makes a control path reads as control** (`git init`, wherever it points), whatever the
+disk says. -/
+theorem runPlan_git_control (remotes : List Str) {argv : List Str} (hg : commandClass argv = .git)
+    (ht : gitControlTarget (argv.drop 1).head? (some (argv.drop 2)) = true) :
+    (runPlan remotes argv).1.pathControl = true := by
+  simp only [runPlan, hg]
+  simpa using ht
+
+/-- **A move, copy or link onto a control parent reads as control**, whatever the disk says. -/
+theorem runPlan_landing_control (remotes : List Str) {argv : List Str} (hg : commandClass argv ≠ .git)
+    (hl : landsOnControlParent argv = true) : (runPlan remotes argv).1.pathControl = true := by
+  have : (commandClass argv == .git) = false := by simpa using hg
+  simp only [runPlan, this, Bool.false_eq_true, if_false]
+  exact hl
+
 theorem isChange_classifyD (disk : Str → Disk) (remotes : List Str) (call : J) :
     isChange (classifyD disk remotes call) = isChange (classify disk remotes call) := rfl
 
@@ -164,13 +194,13 @@ theorem run_mutating_control_refused {pol : Core.Checked} (hs : controlSafe pol 
       true := by
   have hg : commandClass argv ≠ .git := by rw [hm]; intro e; cases e
   have hp : a ∈ (plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).2 := by
-    rw [runCall_plan remotes xs argv h]; exact run_command_plan hg ha hd
+    rw [runCall_plan_of_not_read_only remotes xs argv h (by rw [hm]; decide)]; exact run_command_plan hg ha hd
   refine change_on_control_refused hs hp hok hc ?_
   have hk := (mergePaths_keeps (plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).1
     ((plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).2.map (pathFacts disk))).2.1
   rw [classify_eq]
   simp only [isChange]
-  rw [hk, runCall_plan remotes xs argv h, (runPlan_keeps remotes argv).2.1, hm]
+  rw [hk, runCall_plan_of_not_read_only remotes xs argv h (by rw [hm]; decide), (runPlan_keeps remotes argv).2.1, hm]
   simp
 
 /-! ## Removing or moving the root or a directory that holds control files -/
@@ -210,7 +240,7 @@ theorem run_destroy_holder_refused {pol : Core.Checked} (hs : controlSafe pol = 
     isRefusal (Core.decideReading pol
       (.ok (classifyD disk remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).json)) =
       true := by
-  have hpl := runCall_plan remotes xs argv h
+  have hpl := runCall_plan_of_not_read_only remotes xs argv h (by rw [hm]; decide)
   have hd : a ∈ destroyPaths remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])]) := by
     have ht := (runPlan_keeps remotes argv).1
     simp only [destroyPaths, hpl, ht]

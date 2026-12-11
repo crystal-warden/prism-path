@@ -22,7 +22,7 @@ which are read off the disk:
 | read off the text (modelled and proved) | read off the disk (observed, not proved) |
 |---|---|
 | the tool, and the argument schema of each tool | whether a path resolves inside the workspace (`path_scope` workspace or outside) |
-| the command class of an argv: the program sets, the installers, `python -m pip`, `find`, `sed -i`, `sort -o`, `tree -o`, a URL in an argument | whether it resolves or normalizes into a toolchain directory (`path_in_toolchain`) |
+| the command class of an argv: the program sets, the installers, `python -m pip`, `find`, `sed -i`, `sort -o`, `tree -o`, a URL in an argument, a bare pattern the shell could expand into a `find` action | whether it resolves or normalizes into a toolchain directory (`path_in_toolchain`) |
 | `kill_by_pattern`: pkill and killall, a kill not by process id, `xargs kill`, a kill inside the argument of a program that runs programs | whether it passes through a symbolic link (`path_symlink`) |
 | `git_op` and `remote_class`: every subcommand set, the listing forms of tag and branch, the unsafe options, the remote of a push | for a Bash command: whether `cwd` is inside the workspace, whether it is the workspace, and whether a bare word names something in `cwd` |
 | `path_glob`, `path_traversal`, and the syntactic check of a path (non empty, no NUL, at most 4096 characters, else scope `unknown`) | whether it resolves, or normalizes, onto one of the agent's own control files (`path_control`, section 4.3) |
@@ -175,6 +175,19 @@ on every platform** (Unicode NFC and `casefold`), it is any of:
   every reading made without a zone file is unchanged and `CLASSIFIER_VERSION` is not bumped. The sandbox backends and the
   launcher hold the same paths read only (`controls.discover`, `extra`), and bubblewrap holds the directories above
   them as mount points so they cannot be renamed (`controls.pin_dirs`);
+- **a git directory being made**: `git init` reads `path_control` whatever directory it names, since it makes a git
+  directory whose hooks and configuration the owner's next git command runs outside any sandbox, at the root or in a
+  subdirectory no control list names (`argv_reading.git_control_target`, `gitControlTarget` in Lean,
+  `runPlan_git_control`). Its `--template` and `--separate-git-dir` options are in `GIT_UNSAFE_LONG`, so with either
+  one the git operation reads `unknown` and every starter refuses it before the control rule;
+- **a directory landed onto a control parent**: a `mv`, `cp`, `ln` or `git mv` with a word whose last name is a
+  directory that holds a listed control file (`CONTROL_PARENT_NAMES`, derived from `CONTROL_TREES`, `CONTROL_FILES`,
+  `TOOL_CONTROL_FILES` and `CONTROL_DIR_NAMES`, so today `.git`, `.cargo`, `.vscode`, `.idea` and `.claude`) reads
+  `path_control`, since `git mv d .cargo` with a `d/config.toml` lands `.cargo/config.toml` with the agent's content
+  and no path the call names is a control file. The match is on the text: ASCII case is ignored, any other character
+  stands for any letter, an option word such as `-t.cargo` counts when its last name ends with the name, and source
+  and destination are not told apart (`argv_reading.lands_on_control_parent`, `landsOnControlParent` and
+  `gitControlTarget` in Lean, `runPlan_landing_control` and `runPlan_git_control`);
 - **a hard link to any of these**: a file whose device and inode match a control file that exists (`os.stat`
   `st_dev`/`st_ino`, checked only when the path's link count is above one). A link made after the call is classified is
   the sandbox's job, not the classifier's, like any change to the disk between classification and execution.
@@ -372,6 +385,7 @@ standard axioms at most (`Axioms.lean` enforces it at every build).
 | `bashArgv_tilde_brace` | a later word starting with `~` or holding `{` makes it unreadable |
 | `hook_bash_unknown`, `classify_unknownCall` | so such a hook input maps to the unknown call, whose reading is the unknown reading |
 | `commandClass_read_only`, `classify_read_only` | **nothing outside the model's `READ_ONLY` list reads `read_only`**: a `read_only` reading comes from an argv whose program is in that list, in neither `NETWORK` nor `PRIVILEGE`, not git, with no URL in any argument. This is a fact about the model's list. It does not prove a listed program cannot write a file or run a command (`sed` and `sort` could, and were on the list); `prismpath/tests/test_read_only_runs.py` runs every listed program to check that |
+| `withHazard_not_read_only`, `withHazard_keeps` | **a bare pattern that could become a `find` action is never read only**: a `find` with a word that starts with a pattern character and that the call does not mark literal does not read `read_only`, since the shell could expand that word into `-delete`. The step changes nothing but the command class |
 | `privilege_unknown`, `url_network`, `workspace_program_mutating` | a privilege program is unknown; a URL in any argument is network (but for privilege, git and workspace programs); a program named by a path outside the system directories is mutating |
 | `classify_traversal` | **a path with a `..` component has path_traversal**: every path a call names with a `..` component gives `path_traversal`, or the unknown scope when the path fails the syntactic check |
 | `classify_glob`, `isGlob_of_char` | **a glob character gives path_glob**, in the same sense |
@@ -431,10 +445,16 @@ The formal workflow builds and runs both, and `tools/reproduce.sh` has the step 
   launched by `prismpath agent run`. For Claude Code's own file tools under the hook alone nothing bounds it, a
   stated limit, and nothing here does.
 - **The shell's semantics.** The grammar of section 4 is chosen so that bash and the reading agree on it, but no
-  model of bash is proved against bash. In particular a glob expands on the disk, so an argument like `*` can
-  become an option word when a file of that name exists (`find *` with a file named `-delete`): the reading
-  flags the glob, the policy allows it for a read only program, and only the sandbox bounds the result.
-  Aliases and functions in the user's shell are outside the model too.
+  model of bash is proved against bash. A glob expands on the disk, so an unquoted argument like `?delete` can
+  become an option word when a file of that name exists (`find data ?delete` with a file named `-delete`). Of the
+  read only programs only `find` has an option that writes or runs (`EXPANSION_HAZARD_PROGRAMS`), so a `find` with
+  an unquoted word that starts with a pattern character reads `mutating` (`withHazard`, `withHazard_not_read_only`)
+  and every starter refuses it. A word whose pattern characters were all quoted reaches the program as typed. The
+  hook records those words in the call's `literal` list (`claude_code.literal_words`, `literalWords` in Lean), so
+  `find . -name '*.py'` stays read only. A call without the list, from the harness or an MCP server, counts every
+  word as unquoted, and an MCP call that carries the list reads unknown, since only the hook sees the quoting. A
+  pattern given to `ls`, `grep`, `cat` or `wc` stays read only, since no option of theirs writes or runs. Aliases and
+  functions in the user's shell are outside the model.
 - **This is not a verified translation of the Python.** As with the core, the Lean is a port read against the
   source; its agreement with the code rests on the differential harness and on review.
 - **What the programs do.** The sets say what a program is; that `cat` does not write is a fact about `cat`,
