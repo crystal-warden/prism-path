@@ -57,6 +57,7 @@ prismpath-hotswap-rs/src/agent/search.rs
 prismpath-hotswap-rs/src/agent/session.rs
 prismpath-hotswap-rs/src/agent/tables.rs
 prismpath-hotswap-rs/src/agent/zone_hold.rs
+prismpath-hotswap-rs/src/agent/zones.rs
 prismpath-hotswap-rs/src/audit_log.rs
 prismpath-hotswap-rs/src/bin/prismpath-agent-hook.rs
 prismpath-hotswap-rs/src/core_image/core_policy.rs
@@ -116,6 +117,7 @@ prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
 prismpath-hotswap-rs/tests/common/run_store_support.rs
+prismpath-hotswap-rs/tests/common/zone_support.rs
 prismpath-hotswap-rs/tests/explore_replay.rs
 prismpath-hotswap-rs/tests/fixtures/agent_starters/agent_default.core.json
 prismpath-hotswap-rs/tests/fixtures/agent_starters/agent_review.core.json
@@ -137,6 +139,7 @@ prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
 prismpath-hotswap-rs/tests/fixtures/verify_proofs.json
 prismpath-hotswap-rs/tests/fixtures/zone_hold.json
+prismpath-hotswap-rs/tests/fixtures/zones.json
 prismpath-hotswap-rs/tests/parity_dump.rs
 prismpath-hotswap-rs/tests/sandbox/behaviour.rs
 prismpath-hotswap-rs/tests/sandbox/corpus.rs
@@ -153,6 +156,7 @@ prismpath-hotswap-rs/tests/test_distribution_statement.rs
 prismpath-hotswap-rs/tests/test_hook_io.rs
 prismpath-hotswap-rs/tests/test_hook_io_binary.rs
 prismpath-hotswap-rs/tests/test_hook_io_cross_language.rs
+prismpath-hotswap-rs/tests/test_hook_zones_cross_language.rs
 prismpath-hotswap-rs/tests/test_hook_sandbox_cross_language.rs
 prismpath-hotswap-rs/tests/test_host_corners.rs
 prismpath-hotswap-rs/tests/test_host_crash.rs
@@ -168,6 +172,7 @@ prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs
 prismpath-hotswap-rs/tests/test_profile_corpus.rs
 prismpath-hotswap-rs/tests/test_sandbox_cross_language.rs
 prismpath-hotswap-rs/tests/test_zone_hold_corpus.rs
+prismpath-hotswap-rs/tests/test_zones_corpus.rs
 prismpath-preflight/Cargo.toml
 prismpath-preflight/README.md
 prismpath-preflight/src/canary.rs
@@ -362,7 +367,10 @@ prismpath/portable/conformance/sandbox.json
 prismpath/portable/gen_profile_fixtures.py
 prismpath/portable/gen_sandbox_fixtures.py
 prismpath/portable/gen_zone_hold_fixtures.py
+prismpath/portable/gen_zones_fixtures.py
+prismpath/portable/zone_homes.py
 prismpath/portable/conformance/zone_hold.json
+prismpath/portable/conformance/zones.json
 prismpath/reading/__init__.py
 prismpath/reading/argv_reading.py
 prismpath/reading/classifier.py
@@ -1259,6 +1267,7 @@ prismpath/tests/test_sandbox_adversary.py
 prismpath/tests/test_profile_corpus.py
 prismpath/tests/test_sandbox_corpus.py
 prismpath/tests/test_zone_hold_corpus.py
+prismpath/tests/test_zones_corpus.py
 prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_fd_inheritance.py

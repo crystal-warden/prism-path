@@ -41,6 +41,8 @@ pub struct Prepared {
     pub profile: Profile,
     pub profile_sha256: String,
     pub hold: HoldPlan,
+    /// The control paths the zone information point names (the directory of its index), held before the runtime's own.
+    pub zone_controls: Vec<String>,
 }
 
 /// The profile and the hold of one shell command, or why it cannot run in the sandbox.
@@ -60,7 +62,7 @@ pub fn prepare(data: &Map<String, Value>, home: &Path, policy: &Policy, evaluati
         return Err("no per call sandbox runner is configured for this hook (PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER), so the command was not run".to_string());
     }
     let profile_sha256 = profile.hash().map_err(|failure| failure.to_string())?;
-    Ok(Prepared { profile, profile_sha256, hold })
+    Ok(Prepared { profile, profile_sha256, hold, zone_controls: evaluation.zone_control_paths.clone() })
 }
 
 /// `_runtime_control_paths`: the PrismPath home and any hook code path sitting inside `workspace`, as sandbox control paths.
@@ -124,8 +126,8 @@ pub fn answer(
         image_sha256: crate::sha256_hex(&policy.image),
         profile_sha256: prepared.profile_sha256.clone(),
     };
-    // the information point of this port holds no control path of its own (a fixed answer has none)
-    let control_paths = runtime_control_paths(home, workspace, hook_code);
+    let mut control_paths = prepared.zone_controls.clone();
+    control_paths.extend(runtime_control_paths(home, workspace, hook_code));
     let options = InputOptions {
         python: &runner.python,
         runner: &runner.script,

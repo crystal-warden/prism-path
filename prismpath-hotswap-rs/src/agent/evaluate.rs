@@ -13,20 +13,24 @@ use prismpath_rs::reading::classify::classify;
 use prismpath_rs::reading::disk::{DiskConfig, DiskReader};
 use prismpath_rs::reading::hook::{hook_call, hook_reading};
 use prismpath_rs::reading::posix::Bytes;
-use prismpath_rs::reading::zone::{FixedInformationPoint, InformationPoint, ZoneSource};
+use prismpath_rs::reading::zone::{clean_engine_disagreements, clean_zone_contracts, clean_zone_unknown, FixedInformationPoint, InformationPoint, ZoneSource};
 use prismpath_rs::reading::{Config, Reading};
 use serde_json::{json, Map, Value};
 
 use super::home::Environment;
 use super::search::{link_out_of, searched_directory};
+use super::zones::{self, SharedInformationPoint, Terms, ZoneContext};
 use crate::core_image::{Decision, Policy};
 
 /// Where the zone information point comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZoneSetting {
-    /// The home's own zone file (`zones.information_point`): no file declares no zone, and a file this reader does not
-    /// verify reads `unknown` for every path, so the policy asks.
+    /// The home's own zone file (`zones.information_point`): no file declares no zone, and a file that does not verify
+    /// reads `unknown` for every path, so the policy asks. The program's `CONTEXTCLOUD` and `PATH` say whether Context
+    /// Cloud is there, and this program has no adapter to ask it (`zones` module).
     FromHome,
+    /// The home's zone file, with the variables and the Context Cloud adapter the caller names.
+    FromHomeWith(ZoneContext),
     /// One answer for every path, `none`, `protected` or `unknown`: a recorded input, as `information.fixed.fixed`.
     Fixed(&'static str),
 }
@@ -41,6 +45,12 @@ pub struct Evaluation {
     pub raw: Vec<u8>,
     pub engine_disagreements: Vec<Value>,
     pub zone_unknown: Vec<Value>,
+    /// How many questions the point put to Context Cloud, for a call whose `zone_reach` reads `none`.
+    pub zone_questions: Option<i64>,
+    /// Each contract statement as the call read it.
+    pub zone_contracts: Vec<Value>,
+    /// The control paths the zone information point names, which the per call sandbox holds read only.
+    pub zone_control_paths: Vec<String>,
     /// The workspace the call was read in (`HookResult.workspace`).
     pub workspace: String,
     /// What a shell command the hook rewrites holds of the owner's protected files, or why that cannot be planned
@@ -61,12 +71,6 @@ pub struct CallOptions<'a> {
 /// A failure to read or decide that the hook answers a deny with.
 #[derive(Debug)]
 pub struct EvaluationFailure(pub String);
-
-/// The information point of the home: no zone file is no zone, a zone file this reader cannot verify says `unknown`.
-fn home_information_point(home: &Path) -> Option<FixedInformationPoint> {
-    let declared = home.join("zones.json").exists() || home.join("zones.attestation.json").exists();
-    declared.then(|| FixedInformationPoint::answering("unknown"))
-}
 
 fn bytes_of(path: &str) -> Bytes {
     path.as_bytes().to_vec()
@@ -117,20 +121,36 @@ pub fn evaluate(
     let config = DiskConfig::for_workspace(&bytes_of(&workspace), &bytes_of(&user_home), Some(&bytes_of(&home.to_string_lossy())), hook_code);
     let mut fixed = match zone {
         ZoneSetting::Fixed(answer) => Some(FixedInformationPoint::answering(answer)),
-        ZoneSetting::FromHome => home_information_point(home),
+        _ => None,
     };
-    let source = match fixed.as_mut() {
-        Some(information_point) => ZoneSource::InformationPoint(information_point as &mut dyn InformationPoint),
-        None => ZoneSource::NoneDeclared,
+    let mut shared = match zone {
+        ZoneSetting::Fixed(_) => None,
+        ZoneSetting::FromHome => zones::information_point(home, &policy.image, &workspace, &ZoneContext::from_process(), &Terms::default()),
+        ZoneSetting::FromHomeWith(context) => zones::information_point(home, &policy.image, &workspace, context, &Terms::default()),
+    };
+    let observer: Option<SharedInformationPoint> = shared.clone();
+    let source = match (fixed.as_mut(), shared.as_mut()) {
+        (Some(information_point), _) => ZoneSource::InformationPoint(information_point as &mut dyn InformationPoint),
+        (None, Some(information_point)) => ZoneSource::InformationPoint(information_point as &mut dyn InformationPoint),
+        (None, None) => ZoneSource::NoneDeclared,
     };
     let mut reader = DiskReader::new(config, source);
     let hooked = hook_call(input, environment.project_dir.as_deref(), &environment.working_directory, &mut reader);
     let classifier_config = Config { allowed_remotes: Vec::new(), allowed_hosts: Vec::new(), zones: reader.zones() };
+    // the point is handed the text the call gives each file before the call is read, and forgets it when it is decided
+    if let Some(information_point) = &observer {
+        let edits = zones::edit_texts(input, &hooked.call);
+        information_point.with(|information_point| information_point.bind_edits(&edits));
+    }
     let read = hook_reading(input, &hooked, &classifier_config, &mut reader);
     let mut read = searched_reading(input, &hooked.call, &hooked.workspace, read, &classifier_config, &mut reader);
     drop(reader);
+    let noted = observer.as_ref().map(|information_point| information_point_notes(information_point, &read));
+    if let Some(information_point) = &observer {
+        information_point.with(|information_point| information_point.release_edits());
+    }
     #[cfg(target_os = "linux")]
-    let hold = (hold_files && input.get("tool_name").and_then(Value::as_str) == Some("Bash")).then(|| plan_hold(zone, home, &workspace));
+    let hold = (hold_files && input.get("tool_name").and_then(Value::as_str) == Some("Bash")).then(|| plan_hold(zone, observer.as_ref(), &workspace));
     #[cfg(target_os = "linux")]
     if let Some(planned) = &hold {
         // the policy decides on whether a protected file is a link the sandbox cannot hold, and the receipt records it
@@ -142,8 +162,8 @@ pub fn evaluate(
         Value::Object(members) => members,
         _ => return Err(EvaluationFailure("a reading is not an object".to_string())),
     };
-    // a fixed point records no unknown log (`unknown_log`), so nothing is kept of why a path read unknown
-    let zone_unknown = Vec::new();
+    let (engine_disagreements, zone_unknown, zone_questions, zone_contracts) = noted.unwrap_or_default();
+    let zone_control_paths = observer.as_ref().map(|information_point| information_point.control_paths().iter().map(|path| String::from_utf8_lossy(path).to_string()).collect()).unwrap_or_default();
     if policy.stateful {
         let history = session.cloned().unwrap_or_else(restrictive_session);
         reading.extend(history);
@@ -156,28 +176,52 @@ pub fn evaluate(
         decision,
         reading,
         raw,
-        engine_disagreements: Vec::new(),
+        engine_disagreements,
         zone_unknown,
+        zone_questions,
+        zone_contracts,
+        zone_control_paths,
         workspace,
         #[cfg(target_os = "linux")]
         hold,
     })
 }
 
-/// `zone_hold.plan` of the zone information point this port has: no zone file declares none, and a fixed answer is the
-/// recorded input's. A zone file is read by the Python hook, so a shell command whose hold would depend on it is not
-/// planned here and the call cannot run in the sandbox.
+/// What the point says of the call it read, which the receipt records: the engines that disagreed (`stats`), why a path
+/// read `unknown`, how many questions a path that reads `none` took, and each contract statement. A point that has no such
+/// answer, a fixed one, has nothing to record.
+type Noted = (Vec<Value>, Vec<Value>, Option<i64>, Vec<Value>);
+
+fn information_point_notes(information_point: &SharedInformationPoint, read: &Reading) -> Noted {
+    information_point.with(|information_point| {
+        let engines = match information_point.stats() {
+            Some(Value::Object(stats)) => clean_engine_disagreements(stats.get("engine_disagreements").unwrap_or(&Value::Null)),
+            _ => Vec::new(),
+        };
+        let unknown = if read.zone_reach == "unknown" {
+            clean_zone_unknown(&information_point.unknown_log().unwrap_or(Value::Null), &information_point.unknown_reasons().unwrap_or_else(|| json!([])))
+        } else {
+            Vec::new()
+        };
+        let questions = if read.zone_reach == "none" { information_point.questions().and_then(|count| count.as_i64()).filter(|count| *count >= 0) } else { None };
+        let contracts = if read.tool == "unknown" { Vec::new() } else { clean_zone_contracts(&information_point.contract_log().unwrap_or(Value::Null)) };
+        (engines, unknown, questions, contracts)
+    })
+}
+
+/// `zone_hold.plan` of the zone information point of the call: no zone file declares none, a fixed answer is the recorded
+/// input's, and a point names its own files.
 #[cfg(target_os = "linux")]
-fn plan_hold(zone: &ZoneSetting, home: &Path, workspace: &str) -> Result<super::zone_hold::HoldPlan, String> {
+fn plan_hold(zone: &ZoneSetting, information_point: Option<&SharedInformationPoint>, workspace: &str) -> Result<super::zone_hold::HoldPlan, String> {
     use super::zone_hold::{plan, FixedNames, ZoneInformationPoint};
-    match zone {
-        ZoneSetting::Fixed(answer) => {
-            let names = FixedNames { answer: answer.to_string(), why: "a fixed answer".to_string() };
-            Ok(plan(&ZoneInformationPoint::Names(&names), Path::new(workspace)))
-        }
-        ZoneSetting::FromHome if home_information_point(home).is_none() => Ok(plan(&ZoneInformationPoint::Undeclared, Path::new(workspace))),
-        ZoneSetting::FromHome => Err("the home declares a zone file, which the Python hook reads to hold the owner's protected files, so this command was not decided here and was not run; use `prismpath agent hook` on this platform".to_string()),
+    if let ZoneSetting::Fixed(answer) = zone {
+        let names = FixedNames { answer: answer.to_string(), why: "a fixed answer".to_string() };
+        return Ok(plan(&ZoneInformationPoint::Names(&names), Path::new(workspace)));
     }
+    Ok(match information_point {
+        None => plan(&ZoneInformationPoint::Undeclared, Path::new(workspace)),
+        Some(information_point) => plan(&ZoneInformationPoint::Names(information_point), Path::new(workspace)),
+    })
 }
 
 /// `session_state.RESTRICTIVE`.

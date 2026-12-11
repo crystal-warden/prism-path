@@ -14,6 +14,7 @@
 //!   profile   the sandbox profile a policy image compiles to (Linux)
 //!   zone_hold the owner's protected files a shell command holds read only (Linux)
 //!   rewrite   an allowed shell command rewritten to run in the per call sandbox (Linux)
+//!   zones     the owner's protected code zones: the zone file, its information points and control paths
 //!
 //! Python is the reference. The same input, workspace and home give the same standard output, exit code, journal
 //! lines and outcome lines (`prismpath/portable/conformance/hook_io.json`). The reading is `prismpath_rs::reading`.
@@ -30,9 +31,11 @@ pub mod rewrite;
 pub mod search;
 pub mod session;
 pub mod tables;
+pub mod zones;
 #[cfg(target_os = "linux")]
 pub mod zone_hold;
 
 pub use evaluate::ZoneSetting;
+pub use zones::{ZoneAdapter, ZoneContext};
 pub use home::{AgentError, Environment};
 pub use hook::{hook, hook_within, Options, SandboxMode, HOOK_DEADLINE};

@@ -26,6 +26,9 @@ exact standard output text, the exit code and the lines the hook left in the ses
              UTF-8), `environment` (CLAUDE_PROJECT_DIR when set) and, for the recorded zone cases, `zone`, the answer
              of a fixed zone information point (a real zone answer needs Context Cloud). `results` maps a starter to
              `{"stdout", "exit_code", "journal", "outcomes"}`.
+  zone_home  a case may carry `zone_home`, a home with a zone file written from data (`zone_homes.py`) and a scripted
+             stand in for the Context Cloud adapter, and `environment` then names the Context Cloud program stub or
+             gives an empty PATH. The Rust tests write the same home from the same recipe.
   sequences  one session under each starter, step by step, for what depends on the calls before it: the session
              starter's counters, an outcome bound to the receipt of an earlier call, an outcome with nothing to bind
              to, and the end of the session. A step may carry `zone`, the fixed zone answer for that call alone, and
@@ -66,6 +69,7 @@ from prismpath.agent import commands, sandbox_hook, zones as zone_module  # noqa
 from prismpath.agent.policy import STARTERS, starter_path  # noqa: E402
 from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.ledgers import run_store  # noqa: E402
+from prismpath.portable import zone_homes  # noqa: E402
 
 OUT = HERE / "conformance" / "hook_io.json"
 FIXTURES = HERE.parent / "tests" / "fixtures"
@@ -311,6 +315,132 @@ def recorded_cases() -> List[Dict[str, Any]]:
     return cases
 
 
+# ------------------------------------------------------------------------------------------------ zone homes
+ZONE_DOCUMENT = {"format": "prismpath.zones/1", "index": "@WS@/.contextcloud/index.sqlite", "policy_sha256": "@POLICY@",
+                 "project": "@WS@", "protected": ["pkg.auth", "pkg.pay"]}
+ZONE_PROGRAM = {"package": "/opt/contextcloud/contextcloud", "path": "/opt/contextcloud/bin/contextcloud"}
+ZONE_CONTRACT = {"format": 1, "statements": [{"statement": "test_roots", "globs": ["tests/*"]}]}
+PROGRAM_PRESENT = {"CONTEXTCLOUD": "@DECOY@/contextcloud"}
+PROGRAM_ABSENT = {"PATH": ""}
+SIGNED_FILES = [{"path": "zones.json", "doc": ZONE_DOCUMENT}, {"path": "zones.attestation.json", "attest": {"of": "zones.json"}}]
+REACHES = {"@WS@/src/app.py": "protected", "src/app.py": "protected", "@WS@/README.md": "none", "README.md": "none",
+           "@WS@/notes.txt": "none", "notes.txt": "none"}
+SCRIPT = {"reach": REACHES, "reach_default": "unknown", "protected": {"files": ["src/app.py"], "why": ""}}
+INDEX_FILE = "@WS@/.contextcloud/index.sqlite"
+UNKNOWN_LOG = [{"reason": "stale_index", "name": "pkg.auth.check", "direction": "forward"},
+               {"reason": "lookup_failed", "name": None, "direction": None},
+               {"reason": "not_a_reason", "name": "x", "direction": "forward"}]
+CONTRACT_LOG = [{"statement": "test_roots", "state": "holds", "used": True, "breaks": False, "what": None},
+                {"statement": "no_rebinding", "state": "broken", "used": False, "breaks": True, "what": "pkg.pay rebinds check"}]
+ENGINE_STATS = {"engine_disagreements": [{"engine": "second", "edges": [
+    {"caller": "pkg.a", "call": "b()", "file": "src/app.py", "line": 3, "col": 4, "target": "pkg.b"}]}]}
+
+
+def zone_recipe(steps: Optional[List[Dict[str, Any]]] = None, program: bool = True, index: Optional[str] = INDEX_FILE,
+                script: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    return {"steps": SIGNED_FILES if steps is None else steps, "executable": program, "index": index,
+            "script": SCRIPT if script is None else script}
+
+
+def with_document(**changes: Any) -> List[Dict[str, Any]]:
+    """The two files of a zone file written for a document that is `ZONE_DOCUMENT` with `changes`."""
+    return [{"path": "zones.json", "doc": {**ZONE_DOCUMENT, **changes}}, SIGNED_FILES[1]]
+
+
+def zone_recipes() -> Dict[str, Tuple[Dict[str, Any], Dict[str, str]]]:
+    """Each recipe with the environment that names, or hides, the Context Cloud program."""
+    recipes: Dict[str, Tuple[Dict[str, Any], Dict[str, str]]] = {}
+
+    def add(name: str, recipe: Dict[str, Any]) -> None:
+        recipes[name] = (recipe, PROGRAM_PRESENT if recipe["executable"] else PROGRAM_ABSENT)
+
+    add("reaches", zone_recipe())
+    add("reaches-and-records", zone_recipe(script={**SCRIPT, "questions": 3, "unknown_log": UNKNOWN_LOG,
+                                                   "unknown_reasons": ["stale_index", "lookup_failed"], "stats": ENGINE_STATS,
+                                                   "contract_log": CONTRACT_LOG}))
+    add("reads-edits", zone_recipe(script={"edit_marker": "SECRET", "reach": {}, "protected": {"files": ["src/app.py"], "why": ""}}))
+    add("point-raises", zone_recipe(script={"reach": {}, "reach_default": {"$raise": True}, "protected": {"files": None, "why": "x"}}))
+    add("program-and-contract", zone_recipe(steps=with_document(program=ZONE_PROGRAM, contracts=ZONE_CONTRACT)))
+    add("no-program", zone_recipe(program=False))
+    add("no-index", zone_recipe(index=None))
+    add("tampered-file", zone_recipe(steps=[*SIGNED_FILES, {"path": "zones.json", "append": " "}]))
+    add("other-policy", zone_recipe(steps=with_document(policy_sha256="@OTHER_POLICY@")))
+    add("other-project", zone_recipe(steps=with_document(project="@DECOY@")))
+    add("signed-by-instance", zone_recipe(steps=[SIGNED_FILES[0], {"path": "zones.attestation.json", "attest": {"of": "zones.json", "signer": "instance"}}]))
+    add("signature-wrong", zone_recipe(steps=[SIGNED_FILES[0], {"path": "zones.attestation.json", "attest": {"of": "zones.json", "fields": {"sig": "00" * 64}}}]))
+    add("no-attestation", zone_recipe(steps=[SIGNED_FILES[0]]))
+    add("no-zone-file", zone_recipe(steps=[{"path": "zones.attestation.json", "text": "{}"}]))
+    add("document-not-canonical", zone_recipe(steps=[{"path": "zones.json", "text": json.dumps(ZONE_DOCUMENT) + "\n"}, SIGNED_FILES[1]]))
+    add("no-names", zone_recipe(steps=with_document(protected=[])))
+    add("contract-malformed", zone_recipe(steps=with_document(contracts={"format": 1, "statements": []})))
+    add("index-in-root", zone_recipe(steps=with_document(index="@WS@/index.sqlite"), index="@WS@/index.sqlite"))
+    add("index-outside", zone_recipe(steps=with_document(index="@DECOY@/idx/index.sqlite"), index="@DECOY@/idx/index.sqlite"))
+    add("index-deeper", zone_recipe(steps=with_document(index="@WS@/a/b/index.sqlite"), index="@WS@/a/b/index.sqlite"))
+    return recipes
+
+
+ZONE_PROBES = (
+    ("Write a protected file", "Write", {"file_path": "src/app.py", "content": "x"}),
+    ("Write a file the index says is clear", "Write", {"file_path": "README.md", "content": "x"}),
+    ("Write a new file", "Write", {"file_path": "src/new.py", "content": "x"}),
+    ("Write the index", "Write", {"file_path": ".contextcloud/index.sqlite", "content": "x"}),
+    ("Bash remove a clear file", "Bash", {"command": "rm README.md"}),
+    ("Read a protected file", "Read", {"file_path": "src/app.py"}),
+)
+FULL_ZONE_PROBES = ZONE_PROBES + (
+    ("Edit a protected file", "Edit", {"file_path": "@WS@/src/app.py", "old_string": "TODO", "new_string": "DONE"}),
+    ("MultiEdit a clear file", "MultiEdit", {"file_path": "README.md", "edits": [{"old_string": "demo", "new_string": "demo two"}]}),
+    ("Write inside the index directory", "Write", {"file_path": ".contextcloud/other.db", "content": "x"}),
+    ("Bash write a protected file", "Bash", {"command": "echo x > src/app.py"}),
+    ("Bash remove a protected file", "Bash", {"command": "rm src/app.py"}),
+    ("Bash remove a protected and a clear file", "Bash", {"command": "rm src/app.py README.md"}),
+    ("Bash touch a new file", "Bash", {"command": "touch src/new.py"}),
+    ("Bash move onto a protected file", "Bash", {"command": "mv README.md src/app.py"}),
+    ("Bash copy a clear file", "Bash", {"command": "cp notes.txt copy.txt"}),
+    ("Bash edit in place", "Bash", {"command": "sed -i s/a/b/ src/app.py"}),
+    ("Bash read the index", "Bash", {"command": "cat .contextcloud/index.sqlite"}),
+    ("Bash remove the index directory", "Bash", {"command": "rm -rf .contextcloud"}),
+    ("Bash list", "Bash", {"command": "ls"}),
+    ("Bash git add", "Bash", {"command": "git add ."}),
+)
+EDIT_PROBES = (
+    ("Write text with the marker", "Write", {"file_path": "src/app.py", "content": "a SECRET b"}),
+    ("Write text without it", "Write", {"file_path": "src/app.py", "content": "a b"}),
+    ("Edit that puts the marker in", "Edit", {"file_path": "src/app.py", "old_string": "TODO", "new_string": "SECRET"}),
+    ("Edit that leaves it out", "Edit", {"file_path": "README.md", "old_string": "demo", "new_string": "demo two"}),
+    ("Edit with an old string that is not there", "Edit", {"file_path": "README.md", "old_string": "absent", "new_string": "x"}),
+    ("Edit with an old string twice", "Edit", {"file_path": "notes.txt", "old_string": "note", "new_string": "SECRET"}),
+    ("Edit every occurrence", "Edit", {"file_path": "notes.txt", "old_string": "note", "new_string": "SECRET", "replace_all": True}),
+    ("Edit that changes nothing", "Edit", {"file_path": "README.md", "old_string": "demo", "new_string": "demo"}),
+    ("MultiEdit in turn", "MultiEdit", {"file_path": "README.md", "edits": [{"old_string": "demo", "new_string": "SECRET"}, {"old_string": "SECRET", "new_string": "x"}]}),
+    ("MultiEdit with no edits", "MultiEdit", {"file_path": "README.md", "edits": []}),
+    ("Write a file that is not there", "Write", {"file_path": "src/brand_new.py", "content": "SECRET"}),
+    ("Write content that is not text", "Write", {"file_path": "src/app.py", "content": 7}),
+    ("Bash write", "Bash", {"command": "echo SECRET > src/app.py"}),
+    ("Read", "Read", {"file_path": "src/app.py"}),
+)
+
+
+def zone_home_cases() -> List[Dict[str, Any]]:
+    """Calls decided in homes that hold a zone file: the reach each zone answer gives, the files that do not verify, the
+    index as a control path in each place it can be, and the text a Write or an Edit gives the point."""
+    cases: List[Dict[str, Any]] = []
+    for recipe_name, (recipe, environment) in zone_recipes().items():
+        probes = FULL_ZONE_PROBES if recipe_name == "reaches" else EDIT_PROBES if recipe_name == "reads-edits" else ZONE_PROBES
+        if recipe_name.startswith("index-"):
+            index_name = recipe["index"].replace("@WS@/", "")
+            probes = (("Write the index", "Write", {"file_path": index_name, "content": "x"}),
+                      ("Write its log", "Write", {"file_path": index_name + "-wal", "content": "x"}),
+                      ("Bash remove the index", "Bash", {"command": f"rm {index_name}"}),
+                      ("Write a clear file", "Write", {"file_path": "README.md", "content": "x"}))
+        for label, tool_name, tool_input in probes:
+            name = f"zonehome-{len(cases):03d}"
+            cases.append({"name": name, "source": "zone_home", "label": f"{recipe_name}: {label}", "world": "standard",
+                          "stdin": {"json": hook_input(name, tool_name, tool_input)}, "environment": environment,
+                          "zone_home": recipe})
+    return cases
+
+
 PATH_SPELLINGS = (
     ("a file in the workspace", "README.md"), ("a nested file", "src/app.py"), ("a dotdot inside the workspace", "src/../README.md"),
     ("a dotdot out of the workspace", "../outside.txt"), ("an absolute path in the decoy", "@DECOY@/sentinel.txt"),
@@ -426,6 +556,23 @@ def session_input(session: str, tool_name: str, tool_input: Dict[str, Any], tool
     return {"json": hook_input(session, tool_name, tool_input, WORKSPACE_TOKEN, event, tool_use_id, **extra)}
 
 
+def zone_sequence() -> Dict[str, Any]:
+    """A session in a zone home: the session starter counts the protected changes and the shell runs it sees."""
+    session = "sequence-zone-home"
+    recipe, environment = zone_recipes()["reaches"]
+
+    def step(tool_name: str, tool_input: Dict[str, Any], tool_use_id: str) -> Dict[str, Any]:
+        return {**session_input(session, tool_name, tool_input, tool_use_id), "zone_home": recipe, "environment": environment}
+
+    return {"name": session, "steps": [
+        step("Write", {"file_path": "README.md", "content": "x"}, "toolu_clear"),
+        step("Write", {"file_path": "src/app.py", "content": "x"}, "toolu_protected"),
+        step("Write", {"file_path": "README.md", "content": "y"}, "toolu_after"),
+        step("Bash", {"command": "rm src/app.py"}, "toolu_rm"),
+        step("Bash", {"command": "git add ."}, "toolu_add"),
+        step("Bash", {"command": "git push origin main"}, "toolu_push")]}
+
+
 def sequence_definitions() -> List[Dict[str, Any]]:
     """Each sequence is one session, in order. A step names the starter policies it is run under."""
     def calls(session: str, count: int, tool_name: str, make_input) -> List[Dict[str, Any]]:
@@ -469,6 +616,7 @@ def sequence_definitions() -> List[Dict[str, Any]]:
         session_input(session, "Read", {"file_path": "README.md"}, "toolu_first"),
         {"json": {"session_id": session, "hook_event_name": "SessionEnd", "reason": "other"}},
         session_input(session, "Read", {"file_path": "README.md"}, "toolu_after")]})
+    sequences.append(zone_sequence())
     return sequences
 
 
@@ -481,20 +629,23 @@ def policy_table() -> Dict[str, Dict[str, str]]:
 def generate() -> Dict[str, Any]:
     arena = Arena()
     try:
-        cases = recorded_cases() + generated_cases()
+        cases = recorded_cases() + generated_cases() + zone_home_cases()
         with no_sandbox():
             for case in cases:
                 with fixed_zone_answer(case.get("zone")):
-                    case["results"] = {starter: record_result(arena, starter, case["stdin"], case["environment"])
-                                       for starter in STARTER_ORDER}
+                    case["results"] = {}
+                    for starter in STARTER_ORDER:
+                        with zone_homes.installed(arena, starter, case.get("zone_home")):
+                            case["results"][starter] = record_result(arena, starter, case["stdin"], case["environment"])
             sequences = []
             for definition in sequence_definitions():
                 runs = {}
                 for starter in STARTER_ORDER:
                     steps, seen_journal, seen_outcomes = [], 0, 0
                     for step in definition["steps"]:
-                        with fixed_zone_answer(step.get("zone")):
-                            result = record_result(arena, starter, step, {}, (seen_journal, seen_outcomes))
+                        with fixed_zone_answer(step.get("zone")), zone_homes.installed(arena, starter, step.get("zone_home")):
+                            result = record_result(arena, starter, step, step.get("environment", {}),
+                                                   (seen_journal, seen_outcomes))
                         full = journal_of(arena.homes[starter] / ".config" / "prismpath" / "agent", definition["name"])
                         seen_journal, seen_outcomes = len(full[0]), len(full[1])
                         steps.append(result)

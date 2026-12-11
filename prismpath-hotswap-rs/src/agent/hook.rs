@@ -13,8 +13,8 @@
 //! to: the answer carries `updatedInput` (`rewrite`, `profile` and `zone_hold`).
 //!
 //! What this port leaves to the Python hook, and says so with a deny and never an allow: the home of a stream
-//! follower and its action floor, a recorded policy manifest, the zone file and the Context Cloud adapter (a shell
-//! command in a home with a zone file is refused), the nested sandbox of `prismpath agent run`, and the older
+//! follower and its action floor, a recorded policy manifest, the Context Cloud adapter (a zone file whose program and
+//! index are there reads `unknown` for every path unless the caller names an adapter, `zones`), the nested sandbox of `prismpath agent run`, and the older
 //! attestation form. The answer of a call it does decide is Python's byte for byte (`prismpath/portable/conformance/hook_io.json`).
 
 use std::path::{Path, PathBuf};
@@ -327,6 +327,8 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
             uncovered: options.uncovered.clone(),
             engine_disagreements: evaluation.engine_disagreements,
             zone_unknown: evaluation.zone_unknown,
+            zone_questions: evaluation.zone_questions,
+            zone_contracts: evaluation.zone_contracts,
             ..Extras::default()
         };
         #[cfg(target_os = "linux")]

@@ -227,7 +227,9 @@ fn a_shell_command_that_would_be_rewritten_is_refused_when_no_runner_is_named() 
 }
 
 #[test]
-fn a_home_with_a_zone_file_has_its_shell_commands_refused_because_the_zone_file_is_pythons_to_read() {
+fn a_home_with_a_zone_file_that_does_not_verify_runs_its_shell_commands_with_nothing_new_held() {
+    // the zone file of the Python hook reads `unknown` for every path and names no file to hold, so the command runs in
+    // the sandbox and the journal line says why nothing is held (the zone cross language test holds the rest to Python)
     let corpus = corpus();
     let arena = Arena::new(&corpus);
     std::fs::write(arena.agent_dir("default").join("zones.json"), "{}").unwrap();
@@ -237,8 +239,12 @@ fn a_home_with_a_zone_file_has_its_shell_commands_refused_because_the_zone_file_
     let input = input_for("ls", &json!({"command": "ls"}), 0, true);
     let answer: Value = serde_json::from_str(&hook(&arena.stdin_bytes(&json!({"json": input}), "default"), &options)).unwrap();
     let output = &answer["hookSpecificOutput"];
-    assert_eq!(output["permissionDecision"], "deny");
-    assert!(output["permissionDecisionReason"].as_str().unwrap().contains("agent:sandbox-unavailable"), "{output}");
+    assert_eq!(output["permissionDecision"], "allow", "{output}");
+    assert!(!output["updatedInput"]["command"].as_str().unwrap().contains("--zone-hold"), "{output}");
+    let line = std::fs::read_to_string(arena.agent_dir("default").join("runs").join(run_dir_name("sb-0-2")).join("journal.jsonl")).unwrap();
+    let entry: Value = serde_json::from_str(line.lines().next().unwrap()).unwrap();
+    assert_eq!(entry["zone_hold"]["state"], "unknown");
+    assert!(entry["zone_hold"]["why"].as_str().unwrap().contains("does not verify"), "{entry}");
 }
 
 #[test]

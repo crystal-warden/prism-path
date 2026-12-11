@@ -46,12 +46,13 @@ reads one hook input from standard input and answers with one JSON line, as `pri
 input, workspace and agent home it gives the same standard output, exit code, journal lines and outcome lines, which
 `tests/test_hook_io.rs` holds to `hook_io.json` under all four starter policies. A run it writes verifies in Python
 (`tests/test_hook_io_cross_language.rs`). It reads the home's keys, recorded policy and sealed attestation itself and
-denies anything it does not read: a stream follower's home, a policy manifest and a zone file. On Linux an allowed shell
+denies anything it does not read: a stream follower's home and a policy manifest. It reads the home's signed zone file (`agent::zones`) and holds the protected files and the index directory it names, but it has no Context Cloud adapter, so a zone file whose program and index are there reads `unknown` for every path unless a caller supplies an adapter. On Linux an allowed shell
 command, or one the person approves, is rewritten to run in the per call sandbox the policy compiles to (`agent::profile`
 walks the policy's reading domain to the profile, `agent::zone_hold` plans the protected files the runner holds read
 only, `agent::rewrite` makes `updatedInput`), under the interpreter and runner named in `PRISMPATH_SANDBOX_PYTHON` and
 `PRISMPATH_SANDBOX_RUNNER`. `tests/fixtures/profile.json` and `tests/fixtures/zone_hold.json` freeze the compile and the
-hold, and `tests/test_hook_sandbox_cross_language.rs` has the Python hook and this one decide the same calls and compares
+hold, `tests/fixtures/zones.json` freezes the zone file reader, and `tests/test_hook_sandbox_cross_language.rs` and
+`tests/test_hook_zones_cross_language.rs` have the Python hook and this one decide the same calls and compare
 the answers whole. Each thing it does not read is a row of the root `DIVERGENCES.md`.
 
 ## Verifying receipts the Python engine produced
