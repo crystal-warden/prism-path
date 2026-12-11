@@ -141,6 +141,7 @@ prismpath-hotswap-rs/src/dist/mod.rs | name | dist:not-yet-valid | the Rust enfo
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:policy-lapsed | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:reconciling | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:revoked | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:below-threshold | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:rotation-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:seq-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:target-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -306,6 +307,7 @@ prismpath/distribution/seal.py | name | dist:target-mismatch | the distribution 
 prismpath/distribution/seal.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/seal.py | name | policy:unreadable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/state_record.py | name | fleet:state-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | dist:below-threshold | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/trust.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/trust.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/trust.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
