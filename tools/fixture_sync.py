@@ -23,7 +23,7 @@ KERNEL_CORPUS = "prismpath/portable/conformance"
 WIRE_CORPUS = "prismpath/telemetry/conformance"
 COPIES = {
     "prismpath-rs/tests/fixtures": (KERNEL_CORPUS, ["canon2", "capability", "causes", "connector", "context", "contract", "crypto_agility",
-                                                    "crypto_migration", "durable", "field_definitions", "flows", "level_m", "locked_flows", "merkle_consistency", "merkle_stream", "parse_limits",
+                                                    "crypto_migration", "disk", "durable", "field_definitions", "flows", "level_m", "locked_flows", "merkle_consistency", "merkle_stream", "parse_limits",
                                                     "predicates", "reach", "reading", "rules_source"]),
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["distribution", "host_trace", "hotswap", "install_larger", "receipts"]),
     "prismpath-telemetry-rs/tests/fixtures": (WIRE_CORPUS, ["boundary", "concentrator", "decisions", "defined_wire", "inputs",

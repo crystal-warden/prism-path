@@ -7,11 +7,11 @@
 //! [`InformationPoint`]. A method returns `None` where the Python object has no such attribute, and `Err` where it raises,
 //! and an answer is a JSON value because Python checks the type of what it is given and a point may answer anything.
 //! The functions below are `zone_evidence_details`, `zone_of` and the three `clean_*` of `classifier.py`, held to Python by
-//! the zone corpus (`prismpath/portable/conformance/zone_evidence.json`).
+//! the zone corpus (`prismpath/portable/conformance/disk.json`).
 
 use serde_json::{Map, Value};
 
-use super::classify::{git_changing, is_integer, path_like_args, path_ok, valid_argv};
+use super::classify::{git_changing, is_integer, path_like_args, path_ok};
 use super::{Reading, Zones};
 
 /// An information point that raised.
@@ -377,10 +377,13 @@ pub fn clean_zone_unknown(raw: &Value, reasons: &Value) -> Vec<Value> {
 fn changed_raws<'a>(reading: &Reading, args: &'a Value) -> Result<Option<Vec<Value>>, ()> {
     match reading.tool {
         "write_file" | "delete_path" => Ok(Some(vec![args.get("path").cloned().unwrap_or_else(|| Value::from("."))])),
-        "run_command" if reading.command_class == "mutating" => match args.get("argv").and_then(valid_argv) {
-            Some(words) => Ok(Some(path_like_args(&words[1..]).into_iter().map(Value::from).collect())),
-            None => Err(()),
-        },
+        "run_command" if reading.command_class == "mutating" => {
+            let words: Option<Vec<&str>> = args.get("argv").and_then(Value::as_array).and_then(|list| list.iter().map(Value::as_str).collect());
+            match words {
+                Some(words) => Ok(Some(path_like_args(words.get(1..).unwrap_or(&[])).into_iter().map(Value::from).collect())),
+                None => Err(()),
+            }
+        }
         _ => Ok(None),
     }
 }
@@ -413,11 +416,11 @@ fn contract_rank(answer: &str) -> u8 {
 
 /// A count of engines that Python holds as an int from 0 to 63 and not a bool.
 fn engine_count(value: Option<&Value>) -> Option<u64> {
-    let value = value?;
-    if !is_integer(value) {
+    let (digits_length, digits) = nonnegative_integer(value?)?;
+    if digits_length > 2 {
         return None;
     }
-    value.as_u64().filter(|count| *count <= MAX_ENGINES)
+    digits.parse::<u64>().ok().filter(|count| *count <= MAX_ENGINES)
 }
 
 struct PathEvidence {
