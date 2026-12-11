@@ -25,6 +25,31 @@ use rustpython_parser::{Mode, Tok};
 use super::identifier_tables::{CONTINUE, START};
 use super::{Constant, Field, NodeId, ParseError, Tree};
 
+/// Where a starred expression may stand: the kind of the node that holds it and the field it is in. A call's arguments,
+/// the elements of a display, and the places the grammar gives `star_expressions` or `star_targets`.
+const STARRED_PLACES: [(&str, &str); 20] = [
+    ("Tuple", "elts"),
+    ("List", "elts"),
+    ("Set", "elts"),
+    ("Call", "args"),
+    ("ClassDef", "bases"),
+    ("Assign", "targets"),
+    ("Assign", "value"),
+    ("AugAssign", "value"),
+    ("AnnAssign", "value"),
+    ("Return", "value"),
+    ("For", "iter"),
+    ("AsyncFor", "iter"),
+    ("For", "target"),
+    ("AsyncFor", "target"),
+    ("comprehension", "target"),
+    ("withitem", "optional_vars"),
+    ("Yield", "value"),
+    ("Expr", "value"),
+    ("FormattedValue", "value"),
+    ("Subscript", "slice"),
+];
+
 struct Check<'a> {
     /// The offset of each opening parenthesis and of its closing one.
     pairs: BTreeMap<usize, usize>,
@@ -230,16 +255,21 @@ impl Check<'_> {
             },
             "Call" => self.arguments(id, "args"),
             "ClassDef" => self.arguments(id, "bases"),
+            "Starred" => self.starred_place(id),
             "MatchStar" => self.star_pattern(id),
             "MatchClass" => match tree.child(id, "cls") {
-                Some(class) if tree.kind(class) == "Name" && tree.text(class, "id") == Some("_") => refuse("invalid syntax"),
+                Some(class) if self.rooted_at_wildcard(class) => refuse("invalid syntax"),
                 _ => Ok(()),
             },
             "MatchMapping" => match tree.text(id, "rest") {
                 Some("_") => refuse("invalid syntax"),
                 _ => Ok(()),
             },
-            "MatchValue" => tree.child(id, "value").map_or(Ok(()), |value| self.complex_literal(value)),
+            "MatchValue" => match tree.child(id, "value") {
+                Some(value) if self.rooted_at_wildcard(value) => refuse("invalid syntax"),
+                Some(value) => self.complex_literal(value),
+                None => Ok(()),
+            },
             _ => Ok(()),
         }
     }
@@ -356,6 +386,16 @@ impl Check<'_> {
         self.before_at(id).map(|(_, byte)| byte)
     }
 
+    /// A starred expression stands where the grammar lists one (the parser refuses a parenthesized one, `(*a) = 1`, itself).
+    fn starred_place(&self, id: NodeId) -> Result<(), ParseError> {
+        let Some((parent, field)) = self.parents[id] else { return refuse("can't use starred expression here") };
+        let place = (self.tree.kind(parent), field);
+        if !STARRED_PLACES.contains(&place) {
+            return refuse("can't use starred expression here");
+        }
+        Ok(())
+    }
+
     /// `star_pattern` stands as an element of a sequence pattern (`[*rest]`, `*rest, last`) and nowhere else: not alone, not in
     /// an alternative, not as a mapping value or the argument of a class pattern.
     fn star_pattern(&self, id: NodeId) -> Result<(), ParseError> {
@@ -367,6 +407,19 @@ impl Check<'_> {
             },
             _ => refuse("invalid syntax"),
         }
+    }
+
+    /// Whether a name or a dotted name starts at `_`, which a pattern reads as the wildcard and never as a name to look up: `_.a` and
+    /// `_()` are refused, where `a._` is read.
+    fn rooted_at_wildcard(&self, id: NodeId) -> bool {
+        let mut at = id;
+        while self.tree.kind(at) == "Attribute" {
+            match self.tree.child(at, "value") {
+                Some(inner) => at = inner,
+                None => return false,
+            }
+        }
+        self.tree.kind(at) == "Name" && self.tree.text(at, "id") == Some("_")
     }
 
     /// The value of a literal pattern. Only a sum or difference spells a complex number: a real number on the left

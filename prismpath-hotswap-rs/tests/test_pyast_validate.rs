@@ -78,6 +78,8 @@ const ROWS: &[(&str, &str, bool)] = &[
     ("starred place", "return (*a)\n", false),
     ("starred place", "for x in (*a): pass\n", false),
     ("starred place", "del *a\n", false),
+    ("starred place", "[*a for a in b]\n", false), ("starred place", "match *a:\n    case 1: pass\n", false), ("starred place", "match *a, b:\n    case 1: pass\n", true), ("starred place", "[*a, b]\n", true),
+    ("wildcard pattern", "match x:\n    case _.type: pass\n", false), ("wildcard pattern", "match x:\n    case {'k': _.type}: pass\n", false), ("wildcard pattern", "match x:\n    case _.a(): pass\n", false), ("wildcard pattern", "match x:\n    case a._: pass\n", true), ("wildcard pattern", "match x:\n    case {_.a: 1}: pass\n", true), ("wildcard pattern", "match x:\n    case _ | a: pass\n", true),
     ("call order", "f(a=1, b)\n", false),
     ("call order", "f(**a, *b)\n", false),
     ("call order", "f(**a, b)\n", false),
