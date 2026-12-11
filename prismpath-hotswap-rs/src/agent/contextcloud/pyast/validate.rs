@@ -251,6 +251,8 @@ impl Check<'_> {
             "FormattedValue" => match tree.child(id, "value") {
                 // `f'{a for a in b}'` is refused and `f'{(a for a in b)}'` is not, and only the parenthesis tells them apart
                 Some(value) if tree.kind(value) == "GeneratorExp" && !self.group_closes_at_end(value) => refuse("f-string: expecting '=', or '!', or ':', or '}'"),
+                // a field of only a comment (`{#a` and a line end) is read by the f-string parser as `()`, whose start is the brace
+                Some(value) if tree.kind(value) == "Tuple" && tree.list(value, "elts").is_empty() && self.start(value).and_then(|at| self.text.as_bytes().get(at)) != Some(&b'(') => refuse("f-string: valid expression required before '}'"),
                 _ => Ok(()),
             },
             "Call" => self.arguments(id, "args"),
