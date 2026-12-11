@@ -33,7 +33,13 @@ pub fn sign_ack(secret: &[u8], root: &str, seq: i64) -> Result<String, Canonical
 /// Python's `verify_ack` raises, rather than answered `false` or panicked on.
 pub fn verify_ack(secret: &[u8], root: &str, seq: i64, tag: &str) -> Result<bool, CanonicalError> {
     let expected = sign_ack(secret, root, seq)?;
-    Ok(expected.eq_ignore_ascii_case(tag))
+    Ok(same_text(expected.as_bytes(), tag.as_bytes()))
+}
+
+/// Exactly equal, in time that depends on the length alone (`hmac.compare_digest`). Python compares the hex
+/// strings, so a tag in capital letters is another tag and is refused, never read as the lower case one.
+fn same_text(expected: &[u8], offered: &[u8]) -> bool {
+    expected.len() == offered.len() && expected.iter().zip(offered).fold(0u8, |difference, (left, right)| difference | (left ^ right)) == 0
 }
 
 #[derive(Debug, Clone, PartialEq)]

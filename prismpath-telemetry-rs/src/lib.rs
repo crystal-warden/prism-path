@@ -5,6 +5,7 @@
 pub mod ackchannel;
 pub mod concentrator;
 pub mod decode;
+pub mod epoch_journal;
 pub mod epochs;
 pub mod packed;
 pub mod predicate_profile;

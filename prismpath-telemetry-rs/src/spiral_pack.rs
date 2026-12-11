@@ -157,7 +157,9 @@ fn push_name(out: &mut Vec<u8>, name: &str, what: &str) -> Result<(), String> {
 
 fn push_numeric_cells(out: &mut Vec<u8>, field: &str, layout: &SpiralLayout) -> Result<(), String> {
     for cell in &layout.parts[field].cells {
-        let flags = u8::from(cell.lo.is_none()) * FLAG_LOW_OPEN | u8::from(cell.hi.is_none()) * FLAG_HIGH_OPEN;
+        let low_flag = if cell.lo.is_none() { FLAG_LOW_OPEN } else { 0 };
+        let high_flag = if cell.hi.is_none() { FLAG_HIGH_OPEN } else { 0 };
+        let flags = low_flag | high_flag;
         let rep = match cell.rep {
             V::Num(number) if number.fract() == 0.0 => number as i64,
             // The absent cell of a field that allows absence has no number, and sidecar v1 has no cell for it.
