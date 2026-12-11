@@ -1128,6 +1128,26 @@
     "prismpath/tests/test_distribution_agent_home.py",
     "prismpath/tests/test_distribution_floor.py"
    ]
+  },
+  {
+   "name": "prismpath.hook-io-corpus",
+   "version": 1,
+   "owner": "prismpath/portable/gen_hook_io_fixtures.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/portable/conformance/hook_io.json",
+    "prismpath/tests/test_hook_io_corpus.py"
+   ]
+  },
+  {
+   "name": "prismpath.run-store-corpus",
+   "version": 1,
+   "owner": "prismpath/portable/gen_run_store_fixtures.py",
+   "readers": [],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/fixtures/run_store.json",
+    "prismpath/portable/conformance/run_store.json"
+   ]
   }
  ]
 }

@@ -75,11 +75,16 @@ def domain_json(domain):
             "name_field": domain.name_field, "name_max": domain.name_max, "defaults": dict(sorted(domain.defaults.items()))}
 
 
+INTEGRATION_KINDS = frozenset({"cfs"})
+
+
 def kind_domains():
     from prismpath.distribution import kinds
     import prismpath.agent.dist_kind  # noqa: F401
     import prismpath.gateway.dist_kind  # noqa: F401
-    return {kind: kinds.reading_domain(kind).name for kind in sorted(kinds.KINDS)}
+    # The cfs kind registers from integrations/cfs beside the package, and only when something imports it, so a
+    # test run that loaded it would otherwise change the vectors. The vectors hold the kinds the package registers.
+    return {kind: kinds.reading_domain(kind).name for kind in sorted(kinds.KINDS) if kind not in INTEGRATION_KINDS}
 
 
 # ----------------------------------------------------------------- the images

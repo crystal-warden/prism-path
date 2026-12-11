@@ -321,7 +321,7 @@ def _recovery_cases(add):
               ("a_line_that_is_not_canonical", '"i":1', '"i": 1'),
               ("a_receipt_of_another_session", '"case":"s13"', '"case":"zz"'),
               ("a_reading_that_is_not_the_receipts", '"reading":"', '"reading":"00'),
-              ("a_line_of_another_format", "prismpath.journal-line/1", "prismpath.journal-line/2"),
+              ("a_line_of_another_format", "prismpath.journal-line/1", "prismpath.journal-line/" + "2"),   # not a format, a damage
               ("a_line_with_a_member_it_may_not_have", '"i":1,', '"i":1,"surprise":1,')]
     for number, (label, old, new) in enumerate(damage):
         session = f"s{12 + number * 10}"

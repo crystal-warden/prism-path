@@ -36,7 +36,7 @@ def test_the_domains_are_the_ones_the_kinds_register():
     generator = _generator()
     for kind, name in DOC["kinds"].items():
         assert DOC["domains"][name] == generator.domain_json(kinds.reading_domain(kind)), kind
-    assert set(DOC["kinds"]) == set(kinds.KINDS)
+    assert set(DOC["kinds"]) == set(kinds.KINDS) - generator.INTEGRATION_KINDS
 
 
 def test_the_vectors_cover_every_way_an_image_is_built_and_every_decision():
