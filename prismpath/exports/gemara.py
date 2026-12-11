@@ -56,7 +56,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from prismpath.distribution import floor
 from prismpath.exports import (
     gemara_floor_answers, gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks,
-    gemara_refused_reported, gemara_statements, gemara_witness)
+    gemara_policy_terms, gemara_refused_reported, gemara_statements, gemara_witness)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -2165,13 +2165,14 @@ def export_policy(
     image_sha = _sha256_hex(release.image)
     policy_doc = canon2.loads(release.image)
     policy_id = f"prismpath-policy-{image_sha[:16]}"
+    terms = gemara_policy_terms.policy_terms(manifest)
     in_scope: Dict[str, List[str]] = {"technologies": [f"PrismPath {target} enforcement point"
                                                        for target in manifest.targets]}
     hosts: List[str] = []
     if "egress_hosts" in release.files:
         loaded = kinds.load_canonical(release.files["egress_hosts"], "egress.hosts")
         hosts = [str(host) for host in loaded] if isinstance(loaded, list) else []
-    in_scope["technologies"] += [f"egress host {host}" for host in hosts]
+    in_scope["technologies"] += [f"egress host {host}" for host in hosts] + terms.technologies
     protected: List[str] = []
     if "zones" in release.files:
         protected += list(kinds.read_zones(release.files["zones"]).get("protected", []))
@@ -2182,9 +2183,7 @@ def export_policy(
         in_scope["sensitivity"] = [f"protected code {name}" for name in sorted(set(protected))]
     not_before = _format_unix_seconds(release.not_before)
     expires = _format_unix_seconds(release.expires)
-    description = manifest.description or (
-        f"Release {manifest.id} of stream {manifest.stream}, sequence {manifest.seq}."
-    )
+    description = manifest.description or f"Release {manifest.id} of stream {manifest.stream}, sequence {manifest.seq}."
     window_notes = (
         "PrismPath evaluates and enforces each request in one decision, so both timelines are the release's "
         "validity window, from not_before to expires as the signed manifest gives them."
@@ -2199,7 +2198,7 @@ def export_policy(
             "date": not_before,
             "description": (
                 f"{description} Policy image SHA-256 {image_sha}, from the manifest signed by authority key "
-                f"{release.key_id}, checked by the export as dist seal checks it."
+                f"{release.key_id}, checked by the export as dist seal checks it.{terms.description_sentence}"
             ),
             "author": people["author"],
             "mapping-references": [{
@@ -2207,7 +2206,7 @@ def export_policy(
                 "title": f"PrismPath policy manifest {path.name}",
                 "version": release.manifest_sha256,
                 "description": f"The signed manifest of stream {manifest.stream} at sequence {manifest.seq}",
-            }],
+            }, *terms.mapping_references],
         },
         "contacts": people["contacts"],
         "stakeholders": {

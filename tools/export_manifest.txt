@@ -307,6 +307,7 @@ prismpath/exports/gemara_witness.py
 prismpath/exports/gemara_floor_answers.py
 prismpath/exports/gemara_statements.py
 prismpath/exports/gemara_information_points.py
+prismpath/exports/gemara_policy_terms.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py
 prismpath/distribution/install.py
@@ -907,6 +908,7 @@ prismpath/tests/test_distribution_gateway.py
 prismpath/tests/test_distribution_gemara.py
 prismpath/tests/test_gemara_reads_producers.py
 prismpath/tests/test_gemara_witness_sound.py
+prismpath/tests/test_gemara_policy_terms.py
 prismpath/tests/test_floor_log_seal.py
 prismpath/tests/test_floor_answer_evidence.py
 prismpath/tests/test_distribution_hatches.py

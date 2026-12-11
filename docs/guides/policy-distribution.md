@@ -389,7 +389,13 @@ cite, and its version is the full image hash. The id names the rules image and n
 image share it, and the manifest hash in the Policy's mapping reference is the release's identity. Its date and both of its timelines are the release's `not_before` and
 `expires`, since PrismPath evaluates and enforces in one decision. Its title is the manifest's id, stream and sequence,
 and its description is the manifest's `description` line when there is one. Its scope names the targets, the egress
-hosts and the protected names of the zone file and of `policy.cc_protected`. It imports nothing. It declares one Gate
+hosts and the protected names of the zone file and of `policy.cc_protected`. It also names the information points
+of `policy.points`, the git remotes of `policy.allowed_remotes` and the Context Cloud index file with its hash as
+technologies, and it lists the policy a release replaces as a mapping reference with its image hash. The terms that
+are a number, a word or a yes (`policy.max_processes`, `timeout_s`, `shell_many`, `local_model`, the Context Cloud
+freshness, certainty and engine agreement, `grant_classes`, `toolchain_dirs`, `ro_mounts`, and whether a release
+that replaces another widens it) have no typed field in a Gemara Policy, so one sentence of the description states
+each in the manifest's own key names. A term the manifest does not state is not written. It imports nothing. It declares one Gate
 method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
 for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
 `undetermined`, so every method a log of a run under that image names resolves to it. It also declares the kernel's
@@ -428,6 +434,10 @@ release's Policy.
 The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
+
+The Policy states the signed terms and does not make them hold. The sealing tool refuses a value key that no
+enforcement point holds yet, so a term the description states that no point holds is the signer's word and not a limit a
+point enforces.
 
 #### The AuditLog of a verified run
 

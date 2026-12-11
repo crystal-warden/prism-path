@@ -328,6 +328,7 @@
       "exports/gemara_floor_answers.py",
       "exports/gemara_journal_binding.py",
       "exports/gemara_statements.py",
+      "exports/gemara_policy_terms.py",
       "exports/records.py",
       "gateway/__init__.py",
       "gateway/agents.py",
