@@ -133,7 +133,8 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/hook_io": {
         "py": [pytest("prismpath/tests/test_hook_io_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_hook_io", "prismpath-hotswap-rs/tests/test_hook_io.rs"),
-               cargo("prismpath-hotswap-rs", "test_hook_homes", "prismpath-hotswap-rs/tests/test_hook_homes.rs")],
+               cargo("prismpath-hotswap-rs", "test_hook_homes", "prismpath-hotswap-rs/tests/test_hook_homes.rs"),
+               cargo("prismpath-hotswap-rs", "test_hook_followers", "prismpath-hotswap-rs/tests/test_hook_followers.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/host_trace": {
         "py": [pytest("prismpath/tests/test_host_trace_corpus.py")],

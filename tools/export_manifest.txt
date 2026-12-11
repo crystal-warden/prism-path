@@ -47,7 +47,10 @@ prismpath-hotswap-rs/Cargo.toml
 prismpath-hotswap-rs/README.md
 prismpath-hotswap-rs/src/agent/answer.rs
 prismpath-hotswap-rs/src/agent/evaluate.rs
+prismpath-hotswap-rs/src/agent/floor.rs
+prismpath-hotswap-rs/src/agent/follower.rs
 prismpath-hotswap-rs/src/agent/home.rs
+prismpath-hotswap-rs/src/agent/install_read.rs
 prismpath-hotswap-rs/src/agent/hook.rs
 prismpath-hotswap-rs/src/agent/legacy.rs
 prismpath-hotswap-rs/src/agent/manifest.rs
@@ -84,6 +87,7 @@ prismpath-hotswap-rs/src/dist/state_record.rs
 prismpath-hotswap-rs/src/dist/statement.rs
 prismpath-hotswap-rs/src/dist/trust.rs
 prismpath-hotswap-rs/src/dist/verify.rs
+prismpath-hotswap-rs/src/floor_log.rs
 prismpath-hotswap-rs/src/flow_authority.rs
 prismpath-hotswap-rs/src/governor.rs
 prismpath-hotswap-rs/src/host.rs
@@ -149,6 +153,7 @@ prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
 prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs
 prismpath-hotswap-rs/tests/test_hook_homes.rs
+prismpath-hotswap-rs/tests/test_hook_followers.rs
 prismpath-hotswap-rs/tests/test_hook_io.rs
 prismpath-hotswap-rs/tests/test_hook_io_binary.rs
 prismpath-hotswap-rs/tests/test_hook_io_cross_language.rs
@@ -754,6 +759,7 @@ prismpath/portable/gen_distribution_corpus.py
 prismpath/portable/gen_durable_fixtures.py
 prismpath/portable/gen_field_definitions.py
 prismpath/portable/gen_hook_io_fixtures.py
+prismpath/portable/gen_hook_io_followers.py
 prismpath/portable/gen_guard_conformance.py
 prismpath/portable/gen_guard_tables_rs.py
 prismpath/portable/gen_host_trace_fixtures.py

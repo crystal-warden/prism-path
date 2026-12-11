@@ -32,6 +32,10 @@ exact standard output text, the exit code and the lines the hook left in the ses
              `results` holds for each starter the answers of the steps in order, each with the journal and outcome
              lines that step added.
 
+  manifest_homes   homes that recorded a policy manifest, each with the files the hook reads and its answers (below).
+  follower_homes   homes that follow a stream, each with its `dist/` and the answers of the hook that asks its action floor
+                   first (`gen_hook_io_followers.py`). Both kinds of home are read at the one moment `home.clock` names.
+
 The journal line is `{"format", "i", "reading", "receipt", "tool_use_id"}` with `reading` written as an object, whose
 bytes in the journal are its keys sorted, no spaces and characters as they are (the generator checks that). An outcome line is the file's own line. Neither holds a time or a key.
 
@@ -66,6 +70,7 @@ from prismpath.agent import commands, manifest_home, sandbox_hook, zones as zone
 from prismpath.agent.policy import STARTERS, starter_path  # noqa: E402
 from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.ledgers import run_store  # noqa: E402
+from prismpath.portable import gen_hook_io_followers as followers  # noqa: E402
 
 OUT = HERE / "conformance" / "hook_io.json"
 FIXTURES = HERE.parent / "tests" / "fixtures"
@@ -769,6 +774,12 @@ def manifest_home_cases(arena: Arena) -> List[Dict[str, Any]]:
 
 
 # ------------------------------------------------------------------------------------------------ the corpus
+def _dist_now() -> int:
+    """The moment the homes with a manifest and the homes that follow a stream are read at (`tests/_dist.NOW`)."""
+    from prismpath.tests import _dist
+    return _dist.NOW
+
+
 def policy_table() -> Dict[str, Dict[str, str]]:
     return {starter: {"image": STARTERS[starter], "sha256": hashlib.sha256(starter_path(starter).read_bytes()[:-1]).hexdigest()}
             for starter in STARTER_ORDER}
@@ -797,7 +808,10 @@ def generate() -> Dict[str, Any]:
                     runs[starter] = steps
                 sequences.append({"name": definition["name"], "world": "standard",
                                   "inputs": [step for step in definition["steps"]], "results": runs})
-            manifest_homes = manifest_home_cases(arena)
+            from prismpath.tests import _dist
+            with followers.fixed_clock(_dist.NOW):
+                manifest_homes = manifest_home_cases(arena)
+            follower_homes = followers.follower_home_cases(arena, sys.modules[__name__])
     finally:
         arena.close()
     return {
@@ -807,12 +821,14 @@ def generate() -> Dict[str, Any]:
         "worlds": WORLDS,
         "home": {"key_seed_label": KEY_SEED_LABEL,
                  "key_derivation": "the private key of a role is sha256 of the text `<key_seed_label>/<role>` (authority, instance)",
-                 "sandbox": "off"},
+                 "sandbox": "off",
+                 "clock": _dist_now()},
         "policies": policy_table(),
         "masked": MASKED,
         "cases": cases,
         "sequences": sequences,
         "manifest_homes": manifest_homes,
+        "follower_homes": follower_homes,
     }
 
 
@@ -820,7 +836,7 @@ def render(doc: Dict[str, Any]) -> str:
     """The small tables indented, and each case and sequence on one line of its own, so a change shows as one line."""
     parts = []
     for key in sorted(doc):
-        if key in ("cases", "sequences", "manifest_homes"):
+        if key in ("cases", "sequences", "manifest_homes", "follower_homes"):
             rows = ",\n".join("  " + json.dumps(row, sort_keys=True, ensure_ascii=False) for row in doc[key])
             parts.append(f" {json.dumps(key)}: [\n{rows}\n ]")
         else:
