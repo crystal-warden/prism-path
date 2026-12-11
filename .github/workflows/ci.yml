@@ -327,7 +327,7 @@ jobs:
           curl -sSfL -o /tmp/cue.tar.gz "https://github.com/cue-lang/cue/releases/download/${CUE_VERSION}/cue_${CUE_VERSION}_linux_amd64.tar.gz"
           echo "${CUE_SHA256}  /tmp/cue.tar.gz" | sha256sum -c -
           mkdir -p /tmp/cue && tar xzf /tmp/cue.tar.gz -C /tmp/cue cue
-          /tmp/cue/cue version | head -n 1 | grep -qx "cue version ${CUE_VERSION}"
+          /tmp/cue/cue version > /tmp/cue-version.txt && test "$(head -n 1 /tmp/cue-version.txt)" = "cue version ${CUE_VERSION}"
           git init -q /tmp/gemara
           git -C /tmp/gemara fetch -q --depth 1 https://github.com/ossf/gemara.git "${GEMARA_COMMIT}"
           git -C /tmp/gemara checkout -q FETCH_HEAD
