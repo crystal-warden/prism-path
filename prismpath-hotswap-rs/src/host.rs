@@ -921,7 +921,7 @@ impl PolicyHost {
     /// still 0, keeps the older path open.
     fn distribution_floor(&self) -> bool {
         let dist = format!("{}/dist", self.state_dir);
-        if crate::dist::install::older_forms_closed(&dist) {
+        if crate::dist::install::older_forms_closed_at(&dist) {
             return true; // L2, IS9: a mark of the anchor part, which no provisioning clears
         }
         match std::fs::read(format!("{dist}/floor.json")) {

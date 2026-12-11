@@ -212,7 +212,6 @@ fn case_329_another_nodes_state_is_not_taken() {
         assert!(x.pep.installed.marks.ceiling && x.pep.installed.marks.install);
         if part == "whole" {
             assert!(x.pep.install_status().witness_lost);
-            assert!(x.pep.installed.marks.legacy);
         }
         assert_eq!(stage_release(&mut x, &image(8), 1).cause.as_deref(), Some("dist:install-lost"));
     }

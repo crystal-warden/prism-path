@@ -24,7 +24,6 @@ pub mod evaluate;
 pub mod floor;
 pub mod follower;
 pub mod home;
-pub mod install_read;
 pub mod hook;
 pub mod legacy;
 pub mod manifest;
