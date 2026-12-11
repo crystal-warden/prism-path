@@ -32,6 +32,8 @@ mod host_fresh;
 pub mod merkle;
 mod pyval;
 pub mod root_statement;
+#[cfg(target_os = "linux")]
+pub mod sandbox;
 
 // --- .ppt format facts (read-only mirror of prismpath/kernel/ppt_compile.py / TABLE_FORMAT.md) ---
 pub const MAGIC: u32 = 0x4D54_5050; // "PPTM"
