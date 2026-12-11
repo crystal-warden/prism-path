@@ -32,7 +32,6 @@
     "prismpath-hotswap-rs/src/dist/pep.rs::stage_one": 130,
     "prismpath-hotswap-rs/src/dist/verify.rs::verify": 141,
     "prismpath-hotswap-rs/src/dist/verify.rs::verify_install": 125,
-    "prismpath-preflight/src/lib.rs::scan_sample": 122,
     "prismpath-reflect-bindings/src/lib.rs::bind": 138,
     "prismpath-rs/src/bin/conformance.rs::main": 241,
     "prismpath-rs/src/condition.rs::tokenize_spanned": 191,

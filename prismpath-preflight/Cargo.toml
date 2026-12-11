@@ -13,3 +13,11 @@ categories = ["command-line-utilities", "encoding"]
 prismpath-rs = { path = "../prismpath-rs", version = "0.2.0" }
 prismpath-telemetry-rs = { path = "../prismpath-telemetry-rs", version = "0.2.0" }
 serde_json = "1.0"
+
+[[bin]]
+name = "prismpath-preflight"
+path = "src/main.rs"
+
+[[bin]]
+name = "prismpath-canary-verify"
+path = "src/canary_main.rs"

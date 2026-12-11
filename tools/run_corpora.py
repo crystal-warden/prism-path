@@ -251,6 +251,13 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [pytest("prismpath/telemetry/tests/test_profile_corpora.py")],
         "rs": [cargo("prismpath-telemetry-rs", "test_replay", "prismpath-telemetry-rs/tests/test_replay.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "telemetry/telemetry_tools": {
+        "py": [pytest("prismpath/telemetry/tests/test_telemetry_tools_corpus.py")],
+        "rs": [cargo("prismpath-telemetry-rs", "test_epoch_journal", "prismpath-telemetry-rs/tests/test_epoch_journal.rs"),
+               cargo("prismpath-telemetry-rs", "test_predicate_profile", "prismpath-telemetry-rs/tests/test_predicate_profile.rs"),
+               cargo("prismpath-telemetry-rs", "test_spiral_pack", "prismpath-telemetry-rs/tests/test_spiral_pack.rs"),
+               cargo("prismpath-preflight", "test_canary_corpus", "prismpath-preflight/tests/test_canary_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "telemetry/spiral": {
         "py": [pytest("prismpath/telemetry/tests/test_spiral.py")],
         "rs": [cargo("prismpath-telemetry-rs", "test_conformance_spiral", "prismpath-telemetry-rs/tests/test_conformance_spiral.rs")],

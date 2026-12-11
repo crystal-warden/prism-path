@@ -22,6 +22,9 @@
 use std::collections::HashMap;
 use std::io::BufRead;
 
+pub mod canary;
+pub mod privacy;
+
 use prismpath_rs::{parse, Graph, V};
 use prismpath_telemetry_rs::quantizer::{self, FieldKind, FieldPartition};
 use prismpath_telemetry_rs::{packed, wire, zeckendorf};
@@ -34,6 +37,9 @@ pub struct Config {
     pub on_missing_skip: bool,
     pub route_node: Option<String>,
     pub limit: Option<usize>,
+    /// Add the privacy audit: what each field's cell reveals of its value and how many joint input cells
+    /// produce each route.
+    pub privacy: bool,
 }
 
 pub struct Outcome {
@@ -51,6 +57,23 @@ pub struct Codebook {
     pub nodes: Vec<String>,
 }
 
+/// Counts the route each decision node takes on the original reading, and records a node whose route on the
+/// reconstructed reading differs, which should never happen.
+fn count_routes(codebook: &Codebook, seen: &HashMap<String, V>, rebuilt: &HashMap<String, V>, event: &Value,
+                route_dist: &mut HashMap<String, Tally>, mismatches: &mut Vec<Value>) {
+    for node in &codebook.nodes {
+        let original = wire::route_node(&codebook.graph, node, seen);
+        let representative = wire::route_node(&codebook.graph, node, rebuilt);
+        let label = original.clone().unwrap_or_else(|| "(no match)".into());
+        route_dist.get_mut(node).unwrap().add(&label);
+        if original != representative && mismatches.len() < 10 {
+            mismatches.push(json!({
+                "node": node, "reading": event,
+                "original": original, "representative": representative}));
+        }
+    }
+}
+
 /// One pass over the sample, counted. Every number the report prints comes from here, so a
 /// rendering change can never move a count and a counting change can never hide in the prose.
 pub struct Scan {
@@ -60,25 +83,27 @@ pub struct Scan {
     pub bad_json: usize,
     pub n_encoded: usize,
     pub missing_events: usize,
-    pub missing_counts: HashMap<String, usize>,
-    pub out_of_partition: HashMap<String, usize>,
+    pub missing_counts: Tally,
+    pub out_of_partition: Tally,
     pub oop_examples: HashMap<String, String>,
-    pub refusals: HashMap<String, HashMap<String, usize>>,
+    pub refusals: HashMap<String, Tally>,
     pub field_seen: HashMap<String, usize>,
     pub raw_bytes: usize,
     pub wire_bits: usize,
     pub framed_bytes: usize,
-    pub route_dist: HashMap<String, HashMap<String, usize>>,
+    pub route_dist: HashMap<String, Tally>,
     pub mismatches: Vec<Value>,
-    pub non_decision_keys: HashMap<String, usize>,
+    pub non_decision_keys: Tally,
     pub unseen: Vec<String>,
     pub codec_errors: usize,
     pub ready: bool,
+    /// The privacy audit, measured from the codebook when `--privacy` was asked for.
+    pub privacy: Option<privacy::Privacy>,
 }
 
 /// Dot-path lookup, mirroring the codec's `parse_path_and_get_value`: absent and JSON null are
 /// both "missing", exactly as the encoder treats them.
-fn walk_path<'a>(event: &'a Value, path: &str) -> Option<&'a Value> {
+pub(crate) fn walk_path<'a>(event: &'a Value, path: &str) -> Option<&'a Value> {
     let mut cur = event;
     for part in path.trim_start_matches('.').split('.') {
         cur = cur.as_object()?.get(part)?;
@@ -118,16 +143,47 @@ fn pct(part: usize, whole: usize) -> String {
     if whole == 0 { "n/a".into() } else { format!("{:.1}%", 100.0 * part as f64 / whole as f64) }
 }
 
-/// Counts most frequent first, ties broken by field name, so the same sample always renders the
-/// same report however the hash map happened to be ordered.
-fn by_count_desc(counts: &HashMap<String, usize>) -> Vec<(&String, &usize)> {
-    let mut sorted: Vec<(&String, &usize)> = counts.iter().collect();
-    sorted.sort_by(|left, right| right.1.cmp(left.1).then(left.0.cmp(right.0)));
-    sorted
+/// Counts in the order each key was first met. `most_common` lists the most frequent first and keeps that
+/// order among equal counts, which is what Python's `Counter.most_common` does, so a report with tied
+/// counts reads the same in both tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    entries: Vec<(String, usize)>,
 }
 
-fn count_detail(counts: &HashMap<String, usize>) -> String {
-    let detail: Vec<String> = by_count_desc(counts).iter()
+impl Tally {
+    pub fn add(&mut self, key: &str) {
+        match self.entries.iter_mut().find(|(seen, _count)| seen == key) {
+            Some((_, count)) => *count += 1,
+            None => self.entries.push((key.to_string(), 1)),
+        }
+    }
+
+    pub fn most_common(&self) -> Vec<(&String, &usize)> {
+        let mut sorted: Vec<(&String, &usize)> = self.entries.iter().map(|(key, count)| (key, count)).collect();
+        sorted.sort_by_key(|entry| std::cmp::Reverse(*entry.1));
+        sorted
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.entries.iter().any(|(seen, _count)| seen == key)
+    }
+
+    pub fn to_json(&self) -> Value {
+        Value::Object(self.entries.iter().map(|(key, count)| (key.clone(), json!(count))).collect())
+    }
+}
+
+fn count_detail(counts: &Tally) -> String {
+    let detail: Vec<String> = counts.most_common().iter()
         .map(|(field, count)| format!("`{field}` x{count}"))
         .collect();
     detail.join(", ")
@@ -205,7 +261,7 @@ pub fn open_sample(cfg: &Config) -> Result<Box<dyn BufRead>, String> {
 }
 
 /// The decision fields this event carries, and the ones it does not.
-fn extract_reading(event: &Value, order: &[String], field_paths: &HashMap<String, String>)
+pub(crate) fn extract_reading(event: &Value, order: &[String], field_paths: &HashMap<String, String>)
                    -> (HashMap<String, V>, Vec<String>) {
     let mut reading: HashMap<String, V> = HashMap::new();
     let mut missing: Vec<String> = Vec::new();
@@ -225,7 +281,7 @@ fn extract_reading(event: &Value, order: &[String], field_paths: &HashMap<String
 /// A value as Python's `repr` writes it, which is how the Python report shows an example value
 /// (`95.5`, `'yes'`, `None`, `True`). The value model keeps one number type, so a whole number reads
 /// as an integer, which is what a JSON `95` is to Python; a JSON `95.0` would print as `95.0` there.
-fn py_repr(value: &V) -> String {
+pub(crate) fn py_repr(value: &V) -> String {
     match value {
         V::Null => "None".to_string(),
         V::Bool(flag) => if *flag { "True" } else { "False" }.to_string(),
@@ -248,11 +304,11 @@ fn py_repr(value: &V) -> String {
 /// Which field refused to quantize, once `encode_reading` has said only that one of them did.
 fn attribute_encode_failure(codebook: &Codebook, seen: &HashMap<String, V>,
                             reading: &HashMap<String, V>,
-                            out_of_partition: &mut HashMap<String, usize>,
+                            out_of_partition: &mut Tally,
                             oop_examples: &mut HashMap<String, String>) {
     for field in &codebook.order {
         if codebook.parts[field].symbol(&seen[field]).is_err() {
-            *out_of_partition.entry(field.clone()).or_default() += 1;
+            out_of_partition.add(field);
             oop_examples.entry(field.clone())
                 .or_insert_with(|| py_repr(&reading[field]));
         }
@@ -278,16 +334,16 @@ pub fn scan_sample(codebook: Codebook, reader: &mut dyn BufRead, cfg: &Config)
                    -> Result<Scan, String> {
     let (mut n_events, mut n_encoded, mut bad_json) = (0usize, 0usize, 0usize);
     let mut missing_events = 0usize;
-    let mut missing_counts: HashMap<String, usize> = HashMap::new();
-    let mut out_of_partition: HashMap<String, usize> = HashMap::new();
+    let mut missing_counts = Tally::default();
+    let mut out_of_partition = Tally::default();
     let mut oop_examples: HashMap<String, String> = HashMap::new();
-    let mut refusals: HashMap<String, HashMap<String, usize>> = HashMap::new();
+    let mut refusals: HashMap<String, Tally> = HashMap::new();
     let mut field_seen: HashMap<String, usize> = HashMap::new();
     let (mut raw_bytes, mut wire_bits, mut framed_bytes) = (0usize, 0usize, 0usize);
-    let mut route_dist: HashMap<String, HashMap<String, usize>> =
-        codebook.nodes.iter().map(|node| (node.clone(), HashMap::new())).collect();
+    let mut route_dist: HashMap<String, Tally> =
+        codebook.nodes.iter().map(|node| (node.clone(), Tally::default())).collect();
     let mut mismatches: Vec<Value> = Vec::new();
-    let mut non_decision_keys: HashMap<String, usize> = HashMap::new();
+    let mut non_decision_keys = Tally::default();
 
     let mut n_lines = 0usize;
     for line in reader.lines() {
@@ -314,7 +370,7 @@ pub fn scan_sample(codebook: Codebook, reader: &mut dyn BufRead, cfg: &Config)
         for key in event.as_object().unwrap().keys() {
             let mapped = cfg.field_paths.get(key).map(String::as_str).unwrap_or(key);
             if !codebook.parts.contains_key(key) && !codebook.parts.contains_key(mapped) {
-                *non_decision_keys.entry(key.clone()).or_default() += 1;
+                non_decision_keys.add(key);
             }
         }
 
@@ -329,14 +385,14 @@ pub fn scan_sample(codebook: Codebook, reader: &mut dyn BufRead, cfg: &Config)
         if !missing.is_empty() {
             missing_events += 1;
             for field in missing {
-                *missing_counts.entry(field).or_default() += 1;
+                missing_counts.add(&field);
             }
             continue;
         }
 
         let (seen, refused) = codec_view(&codebook.parts, &reading);
         for (field, reason) in refused {
-            *refusals.entry(field).or_default().entry(reason).or_default() += 1;
+            refusals.entry(field).or_default().add(&reason);
         }
 
         let bits = match wire::encode_reading(&codebook.parts, &seen) {
@@ -353,17 +409,7 @@ pub fn scan_sample(codebook: Codebook, reader: &mut dyn BufRead, cfg: &Config)
         framed_bytes += frame.len();
 
         let rep = round_trip(&codebook, &frame)?;
-        for node in &codebook.nodes {
-            let orig_t = wire::route_node(&codebook.graph, node, &seen);
-            let rep_t = wire::route_node(&codebook.graph, node, &rep);
-            let label = orig_t.clone().unwrap_or_else(|| "(no match)".into());
-            *route_dist.get_mut(node).unwrap().entry(label).or_default() += 1;
-            if orig_t != rep_t && mismatches.len() < 10 {
-                mismatches.push(json!({
-                    "node": node, "reading": event,
-                    "original": orig_t, "representative": rep_t}));
-            }
-        }
+        count_routes(&codebook, &seen, &rep, &event, &mut route_dist, &mut mismatches);
     }
 
     let unseen: Vec<String> = codebook.order.iter()
@@ -372,6 +418,7 @@ pub fn scan_sample(codebook: Codebook, reader: &mut dyn BufRead, cfg: &Config)
     let codec_errors = if cfg.on_missing_skip { 0 } else { missing_events };
     let ready = n_encoded > 0 && mismatches.is_empty() && unseen.is_empty()
         && codec_errors == 0 && out_of_partition.is_empty() && refusals.is_empty();
+    let privacy = cfg.privacy.then(|| privacy::audit(&codebook.graph, &codebook.parts, &codebook.order, &codebook.nodes)).transpose()?;
 
     Ok(Scan {
         codebook,
@@ -394,6 +441,7 @@ pub fn scan_sample(codebook: Codebook, reader: &mut dyn BufRead, cfg: &Config)
         unseen,
         codec_errors,
         ready,
+        privacy,
     })
 }
 
@@ -434,7 +482,7 @@ fn section_sample_scan(cfg: &Config, scan: &Scan) -> Vec<String> {
                          on_missing={verb}: {}", scan.missing_events,
                         count_detail(&scan.missing_counts)));
     }
-    for (field, count) in by_count_desc(&scan.out_of_partition) {
+    for (field, count) in scan.out_of_partition.most_common() {
         md.push(format!("- out of partition on `{field}`: {count} events (example value: {}) -> \
                          encoding error", scan.oop_examples[field]));
     }
@@ -442,9 +490,7 @@ fn section_sample_scan(cfg: &Config, scan: &Scan) -> Vec<String> {
     refused_fields.sort();
     for field in refused_fields {
         let reasons = &scan.refusals[field];
-        let mut detail: Vec<(&String, &usize)> = reasons.iter().collect();
-        detail.sort_by(|left, right| right.1.cmp(left.1).then(left.0.cmp(right.0)));
-        let text: Vec<String> = detail.iter().map(|(reason, count)| format!("{reason} x{count}")).collect();
+        let text: Vec<String> = reasons.most_common().iter().map(|(reason, count)| format!("{reason} x{count}")).collect();
         md.push(format!("- REFUSED BY ACCEPTANCE on `{field}`: {} (the checked encoder \
                          refuses these at runtime; fix the field or map a different path)", text.join(", ")));
     }
@@ -516,7 +562,7 @@ fn section_route_distribution(scan: &Scan) -> Vec<String> {
     for node in &branches {
         md.push(format!("from `{node}`:"));
         md.push(String::new());
-        for (target, count) in by_count_desc(&scan.route_dist[node]) {
+        for (target, count) in scan.route_dist[node].most_common() {
             md.push(format!("- `{target}`: {count} ({})", pct(*count, scan.n_encoded)));
         }
         md.push(String::new());
@@ -536,7 +582,7 @@ fn section_route_distribution(scan: &Scan) -> Vec<String> {
 }
 
 fn section_not_transmitted(scan: &Scan) -> Vec<String> {
-    let keys = by_count_desc(&scan.non_decision_keys);
+    let keys = scan.non_decision_keys.most_common();
     let shown: Vec<String> = keys.iter().take(12).map(|(key, _count)| format!("`{key}`")).collect();
     let mut md: Vec<String> = Vec::new();
     md.push("## Not transmitted".into());
@@ -555,11 +601,16 @@ fn section_verdict(cfg: &Config, scan: &Scan) -> Vec<String> {
     md.push("## Verdict".into());
     md.push(String::new());
     if scan.ready {
+        let skipped = if cfg.on_missing_skip && scan.missing_events > 0 {
+            format!(" ({} skipped by on_missing=skip)", scan.missing_events)
+        } else {
+            String::new()
+        };
         md.push(format!(
-            "**READY.** All {n_encoded} events encode, every route is preserved. Vector config: \
+            "**READY.** {n_encoded} of {} events encode{skipped}, every route is preserved. Vector config: \
              `encoding.codec = \"facet\"` + `encoding.policy = \"{}\"` on the sink; \
              `decoding.codec = \"facet\"` + `framing.method = \"length_delimited\"` on the \
-             source.", cfg.flow));
+             source.", scan.n_events, cfg.flow));
     } else {
         md.push("**NOT READY** until the findings above are addressed (missing or never-seen \
                  fields usually mean a --map is needed; out of partition values mean the flow's \
@@ -587,6 +638,9 @@ pub fn render_markdown(cfg: &Config, scan: &Scan) -> String {
     if !scan.non_decision_keys.is_empty() {
         md.extend(section_not_transmitted(scan));
     }
+    if let Some(audit) = &scan.privacy {
+        md.extend(privacy::markdown_section(audit));
+    }
     md.extend(section_verdict(cfg, scan));
     md.join("\n")
 }
@@ -594,7 +648,7 @@ pub fn render_markdown(cfg: &Config, scan: &Scan) -> String {
 /// The same report as machine-readable JSON, for a gate or a diff between the two tools.
 pub fn render_json(cfg: &Config, scan: &Scan) -> Value {
     let (parts, order) = (&scan.codebook.parts, &scan.codebook.order);
-    json!({
+    let mut report = json!({
         "flow": cfg.flow, "sample": cfg.sample,
         "field_paths": cfg.field_paths,
         "on_missing": if cfg.on_missing_skip { "skip" } else { "error" },
@@ -603,9 +657,9 @@ pub fn render_json(cfg: &Config, scan: &Scan) -> Value {
             "desc": cells_desc(&parts[field])}))).collect::<serde_json::Map<_, _>>(),
         "joint_cells": joint_cells(&scan.codebook) as u64,
         "events": scan.n_events, "bad_json": scan.bad_json, "encoded": scan.n_encoded,
-        "missing_events": scan.missing_events, "missing_by_field": scan.missing_counts,
-        "out_of_partition": scan.out_of_partition,
-        "refused_by_field": scan.refusals,
+        "missing_events": scan.missing_events, "missing_by_field": scan.missing_counts.to_json(),
+        "out_of_partition": scan.out_of_partition.to_json(),
+        "refused_by_field": scan.refusals.iter().map(|(field, reasons)| (field.clone(), reasons.to_json())).collect::<serde_json::Map<_, _>>(),
         "fields_never_seen": scan.unseen,
         "raw_bytes_per_event": if scan.n_events > 0 {
             json!(scan.raw_bytes as f64 / scan.n_events as f64) } else { Value::Null },
@@ -613,11 +667,17 @@ pub fn render_json(cfg: &Config, scan: &Scan) -> Value {
             json!(scan.framed_bytes as f64 / scan.n_encoded as f64) } else { Value::Null },
         "stream_bytes_per_event": if scan.n_encoded > 0 {
             json!(scan.wire_bits as f64 / 8.0 / scan.n_encoded as f64) } else { Value::Null },
-        "route_distribution": scan.route_dist,
+        "route_distribution": scan.route_dist.iter().map(|(node, routes)| (node.clone(), routes.to_json())).collect::<serde_json::Map<_, _>>(),
         "route_mismatches": scan.mismatches,
-        "non_decision_keys": scan.non_decision_keys,
+        "non_decision_keys": scan.non_decision_keys.to_json(),
         "ready": scan.ready,
-    })
+    });
+    if let Some(audit) = &scan.privacy {
+        for (name, member) in privacy::json_members(audit) {
+            report[name] = member;
+        }
+    }
+    report
 }
 
 pub fn run(cfg: &Config) -> Result<Outcome, String> {
@@ -684,6 +744,7 @@ start: classify
             on_missing_skip: false,
             route_node: None,
             limit: None,
+            privacy: false,
         }
     }
 

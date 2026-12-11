@@ -10,7 +10,7 @@ prismpath-preflight: report how a sample of real events fares under the Facet co
 
 Usage:
   prismpath-preflight FLOW.md SAMPLE.ndjson [--map FIELD=PATH ...] [--on-missing error|skip]
-                  [--route-node NODE] [--limit N] [--json OUT.json]
+                  [--route-node NODE] [--limit N] [--privacy] [--json OUT.json]
 
   FLOW.md          policy flow the codebook derives from
   SAMPLE.ndjson    sample events, one JSON object per line; '-' for stdin
@@ -19,6 +19,8 @@ Usage:
   --on-missing     codec behavior for events missing a decision field (default: error)
   --route-node     report the route distribution from this node only
   --limit          scan at most N events
+  --privacy        add a privacy audit: per-field reconstruction bound and, for fusion
+                   policies, how many joint input cells produce each route
   --json           also write the full report as JSON
 
 Exit status: 0 = ready (everything encodable, routes preserved), 1 = findings need attention.";
@@ -35,6 +37,7 @@ fn main() -> ExitCode {
     let mut on_missing_skip = false;
     let mut route_node: Option<String> = None;
     let mut limit: Option<usize> = None;
+    let mut privacy = false;
     let mut json_out: Option<String> = None;
 
     while let Some(arg) = args.next() {
@@ -62,6 +65,7 @@ fn main() -> ExitCode {
                 Some(n) => limit = Some(n),
                 None => return usage_err("--limit wants a number"),
             },
+            "--privacy" => privacy = true,
             "--json" => match args.next() {
                 Some(p) => json_out = Some(p),
                 None => return usage_err("--json wants an output path"),
@@ -83,6 +87,7 @@ fn main() -> ExitCode {
         on_missing_skip,
         route_node,
         limit,
+        privacy,
     };
     match run(&cfg) {
         Ok(outcome) => {

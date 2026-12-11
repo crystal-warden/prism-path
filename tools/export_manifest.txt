@@ -125,9 +125,14 @@ prismpath-hotswap-rs/tests/test_run_store.rs
 prismpath-hotswap-rs/tests/test_run_store_cross_language.rs
 prismpath-preflight/Cargo.toml
 prismpath-preflight/README.md
+prismpath-preflight/src/canary.rs
+prismpath-preflight/src/canary_main.rs
 prismpath-preflight/src/lib.rs
 prismpath-preflight/src/main.rs
+prismpath-preflight/src/privacy.rs
 prismpath-preflight/tests/e2e.rs
+prismpath-preflight/tests/test_canary_corpus.rs
+prismpath-preflight/tests/test_corpus.rs
 prismpath-rs/CONFORMANCE.md
 prismpath-rs/Cargo.toml
 prismpath-rs/README.md
@@ -193,9 +198,11 @@ prismpath-telemetry-rs/README.md
 prismpath-telemetry-rs/src/ackchannel.rs
 prismpath-telemetry-rs/src/concentrator.rs
 prismpath-telemetry-rs/src/decode.rs
+prismpath-telemetry-rs/src/epoch_journal.rs
 prismpath-telemetry-rs/src/epochs.rs
 prismpath-telemetry-rs/src/lib.rs
 prismpath-telemetry-rs/src/packed.rs
+prismpath-telemetry-rs/src/predicate_profile.rs
 prismpath-telemetry-rs/src/quantizer.rs
 prismpath-telemetry-rs/src/receipts.rs
 prismpath-telemetry-rs/src/refresh.rs
@@ -203,6 +210,7 @@ prismpath-telemetry-rs/src/replay.rs
 prismpath-telemetry-rs/src/selfheal.rs
 prismpath-telemetry-rs/src/spiral.rs
 prismpath-telemetry-rs/src/spiral_groups.rs
+prismpath-telemetry-rs/src/spiral_pack.rs
 prismpath-telemetry-rs/src/wire.rs
 prismpath-telemetry-rs/src/zeckendorf.rs
 prismpath-telemetry-rs/tests/fixtures/boundary.json
@@ -218,6 +226,7 @@ prismpath-telemetry-rs/tests/fixtures/receipts.json
 prismpath-telemetry-rs/tests/fixtures/refresh.json
 prismpath-telemetry-rs/tests/fixtures/replay.json
 prismpath-telemetry-rs/tests/fixtures/spiral.json
+prismpath-telemetry-rs/tests/fixtures/telemetry_tools.json
 prismpath-telemetry-rs/tests/fixtures/wire_parity.json
 prismpath-telemetry-rs/tests/test_acceptance.rs
 prismpath-telemetry-rs/tests/test_ackchannel.rs
@@ -230,16 +239,19 @@ prismpath-telemetry-rs/tests/test_cross_language.rs
 prismpath-telemetry-rs/tests/test_decode.rs
 prismpath-telemetry-rs/tests/test_defined_fields.rs
 prismpath-telemetry-rs/tests/test_delivery_parity.rs
+prismpath-telemetry-rs/tests/test_epoch_journal.rs
 prismpath-telemetry-rs/tests/test_epochs.rs
 prismpath-telemetry-rs/tests/test_fast_encode.rs
 prismpath-telemetry-rs/tests/test_packed.rs
 prismpath-telemetry-rs/tests/test_policy_forms.rs
+prismpath-telemetry-rs/tests/test_predicate_profile.rs
 prismpath-telemetry-rs/tests/test_quantizer.rs
 prismpath-telemetry-rs/tests/test_receipts.rs
 prismpath-telemetry-rs/tests/test_refresh.rs
 prismpath-telemetry-rs/tests/test_replay.rs
 prismpath-telemetry-rs/tests/test_selfheal.rs
 prismpath-telemetry-rs/tests/test_spiral.rs
+prismpath-telemetry-rs/tests/test_spiral_pack.rs
 prismpath-telemetry-rs/tests/test_wire.rs
 prismpath-telemetry-rs/tests/test_xwire_parity.rs
 prismpath-telemetry-rs/tests/test_zeckendorf.rs
@@ -696,6 +708,7 @@ prismpath/telemetry/conformance/receipts.json
 prismpath/telemetry/conformance/refresh.json
 prismpath/telemetry/conformance/replay.json
 prismpath/telemetry/conformance/spiral.json
+prismpath/telemetry/conformance/telemetry_tools.json
 prismpath/telemetry/decode.py
 prismpath/telemetry/epoch_journal.py
 prismpath/telemetry/epochs.py
@@ -708,6 +721,7 @@ prismpath/telemetry/gen_grouped_corpus.py
 prismpath/telemetry/gen_policy_forms_corpus.py
 prismpath/telemetry/gen_profile_corpora.py
 prismpath/telemetry/gen_spiral_corpus.py
+prismpath/telemetry/gen_telemetry_tools_corpus.py
 prismpath/telemetry/gen_wire_parity.py
 prismpath/telemetry/packed.py
 prismpath/telemetry/predicate_profile.py
@@ -748,6 +762,8 @@ prismpath/telemetry/tests/test_selfheal.py
 prismpath/telemetry/tests/test_spiral.py
 prismpath/telemetry/tests/test_spiral_groups.py
 prismpath/telemetry/tests/test_spiral_pack.py
+prismpath/telemetry/tests/test_telemetry_tools_corpus.py
+prismpath/telemetry/tests/test_telemetry_tools_rust.py
 prismpath/telemetry/tests/test_zeckendorf.py
 prismpath/telemetry/wire.py
 prismpath/telemetry/zeckendorf.py
@@ -1198,3 +1214,4 @@ tools/tree.py
 prismpath/tests/test_test_shards.py
 tools/gen_control_lists.py
 prismpath/tests/test_agent_hook_deadline.py
+prismpath-preflight/tests/fixtures/telemetry_tools.json

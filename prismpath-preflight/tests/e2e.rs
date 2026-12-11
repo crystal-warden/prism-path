@@ -230,3 +230,54 @@ fn example_values_are_shown_as_python_writes_them() {
     assert!(text.contains("(example value: 'x')"), "{text}");
     assert!(!text.contains("Str("), "{text}");
 }
+
+/// The twin of the Python tests `test_privacy_reconstruction_bound` and
+/// `test_privacy_aggregation_counts_sum_to_joint`.
+#[test]
+fn the_privacy_audit_measures_each_field_and_each_route() {
+    let (_dir, flow, sample, out) = setup("privacy", &[r#"{"temp": 95, "armed": true}"#, r#"{"temp": 10, "armed": false}"#]);
+    let result = run(&[flow.to_str().unwrap(), sample.to_str().unwrap(), "--privacy", "--json", out.to_str().unwrap()]);
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stdout));
+    let text = String::from_utf8_lossy(&result.stdout).to_string();
+    assert!(text.contains("## Privacy audit") && text.contains("<-- most revealing"), "{text}");
+    let rep = report(&out);
+    assert_eq!(rep["privacy_reconstruction"]["armed"]["leak"], "exact");
+    assert_eq!(rep["privacy_reconstruction"]["temp"]["unbounded_cells"], 2);
+    assert_eq!(rep["privacy_aggregation"]["joint_cells"], 6);
+    let per_node = rep["privacy_aggregation"]["per_node"]["classify"].as_object().unwrap();
+    assert_eq!(per_node.values().map(|count| count.as_u64().unwrap()).sum::<u64>(), 6);
+    assert_eq!(per_node["critical"], 1, "critical needs temp >= 90 and armed: one input cell, the leak");
+}
+
+#[test]
+fn the_privacy_audit_is_absent_unless_asked_for() {
+    let (_dir, flow, sample, out) = setup("noprivacy", &[r#"{"temp": 95, "armed": true}"#]);
+    run(&[flow.to_str().unwrap(), sample.to_str().unwrap(), "--json", out.to_str().unwrap()]);
+    let rep = report(&out);
+    assert!(rep.get("privacy_reconstruction").is_none() && rep.get("privacy_aggregation").is_none());
+}
+
+/// Python raises a KeyError on this flow under `--privacy`. The Rust tool refuses with a message and exits
+/// 1, and it still reports the sample when the audit is not asked for.
+#[test]
+fn the_privacy_audit_refuses_a_numeric_field_that_allows_absence() {
+    let (_dir, flow, sample, _out) = setup("absent_number", &[r#"{"load": 95}"#, r#"{"load": 10}"#]);
+    std::fs::write(&flow, "---
+name: absent_number
+start: classify
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## classify
+-> unread: when load == None
+-> critical: when load >= 0.9
+-> ok: else
+## unread
+## critical
+## ok
+").unwrap();
+    let audited = run(&[flow.to_str().unwrap(), sample.to_str().unwrap(), "--privacy"]);
+    assert_eq!(audited.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&audited.stdout).contains("its absent cell has no bounds"));
+    let plain = run(&[flow.to_str().unwrap(), sample.to_str().unwrap()]);
+    assert_eq!(plain.status.code(), Some(0), "{}", String::from_utf8_lossy(&plain.stdout));
+}

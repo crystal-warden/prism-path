@@ -8,6 +8,18 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: the Rust Facet tools match the Python ones (2026-12-11)
+
+- **The Rust crates hold the predicate profile, the baked spiral sidecar, the durable epoch journal, the canary
+  verifier and the preflight privacy audit.** `prismpath/telemetry/conformance/telemetry_tools.json` is a new frozen
+  corpus (made by `gen_telemetry_tools_corpus.py`, no existing corpus changed) that both runtimes replay, and a journal
+  either one writes opens in the other.
+- **An acknowledgment tag in capital letters is refused in Rust, as it always was in Python.** The Rust check had
+  compared the two hex strings without regard to case.
+- **The cells of a categorical field in Rust follow the order the nodes were written in.** They had followed the order
+  of the node names, which differed from Python on a flow whose nodes were not in alphabetical order.
+- **The Rust preflight reports ties in the order they were met and says "N of M events encode", as Python does.**
+
 ### Changed: journal lines carry their format (2026-12-09)
 
 - **Each journal line a run writes names `prismpath.journal-line/1`.** This changes the bytes of every new journal, and
