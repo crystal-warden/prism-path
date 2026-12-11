@@ -175,18 +175,27 @@ pub fn rules_for(ro_mounts: &[String], host_write: bool, workspace: &Path, scrat
     out
 }
 
-/// Which layers of the confinement are applied. All three are on in production; the switches exist so a test can show
-/// that each layer stops what it should on its own.
+/// Which layers of the confinement are applied. A normal build has one value, every layer on, and no way to make another.
+/// The tests that show each layer stops what it should on its own build the others with `Layers::with`, which exists
+/// only under the `test-support` feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layers {
-    pub net_rules: bool,
-    pub seccomp: bool,
-    pub scope_rules: bool,
+    net_rules: bool,
+    seccomp: bool,
+    scope_rules: bool,
 }
 
 impl Default for Layers {
     fn default() -> Layers {
         Layers { net_rules: true, seccomp: true, scope_rules: true }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Layers {
+    /// A confinement with the named layers on and the rest off.
+    pub fn with(net_rules: bool, seccomp: bool, scope_rules: bool) -> Layers {
+        Layers { net_rules, seccomp, scope_rules }
     }
 }
 
@@ -294,7 +303,17 @@ pub struct Confinement {
 impl Confinement {
     /// Build the ruleset and its rules. Nothing is applied to any process yet. `nproc` is the process limit, lowered to
     /// the hard limit of the caller's own outer sandbox when that is smaller, never raised past it.
-    pub fn prepare(rules: &[Rule], abi: u32, layers: Layers, nproc: Option<u64>) -> std::io::Result<Confinement> {
+    pub fn prepare(rules: &[Rule], abi: u32, nproc: Option<u64>) -> std::io::Result<Confinement> {
+        Confinement::prepare_layers(rules, abi, Layers::default(), nproc)
+    }
+
+    /// `prepare` with the layers the caller names. Only the tests can make a `Layers` other than the default.
+    #[cfg(feature = "test-support")]
+    pub fn prepare_with_layers(rules: &[Rule], abi: u32, layers: Layers, nproc: Option<u64>) -> std::io::Result<Confinement> {
+        Confinement::prepare_layers(rules, abi, layers, nproc)
+    }
+
+    pub(super) fn prepare_layers(rules: &[Rule], abi: u32, layers: Layers, nproc: Option<u64>) -> std::io::Result<Confinement> {
         if abi < 1 {
             return Err(std::io::Error::from_raw_os_error(libc::ENOSYS));
         }
@@ -353,8 +372,8 @@ impl Confinement {
 /// Confine the calling process for good, as `landlock.enforce` does: no new privileges, the process limit, the seccomp
 /// filter, then the Landlock domain with `rules`. Errors when any part cannot be applied, and the caller must then not
 /// exec.
-pub fn enforce(rules: &[Rule], abi: Option<u32>, layers: Layers, nproc: Option<u64>) -> std::io::Result<()> {
+pub fn enforce(rules: &[Rule], abi: Option<u32>, nproc: Option<u64>) -> std::io::Result<()> {
     let abi = abi.unwrap_or_else(abi_version);
-    Confinement::prepare(rules, abi, layers, nproc)?.apply()
+    Confinement::prepare(rules, abi, nproc)?.apply()
 }
 

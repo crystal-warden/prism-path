@@ -73,24 +73,37 @@ def read_core_doc(image: bytes) -> dict:
     return doc
 
 
+# The deepest tree a program may build, as `MAX_TREE_DEPTH` in prismpath-hotswap-rs/src/dist/floor.rs. A stack machine makes
+# a tree as deep as the image is long (`NOT NOT NOT ...`) and the walks below recurse, so a deeper one is refused.
+MAX_TREE_DEPTH = 64
+
+
 def _program(image: bytes, offset: int, count: int, words: int) -> Any:
     """The tree of one edge program: ("atom", index), ("not", t), ("and", a, b), ("or", a, b), ("const", bool)."""
     from prismpath.hotswap import policy_pack
     from prismpath.kernel import ppt_compile as ppt        # the table's opcodes, as the mesh evaluator reads them
     stack: List[Any] = []
+    depths: List[int] = []                  # the depth of each tree on the stack
     for position in range(count):
         (word,) = policy_pack.WORD.unpack_from(image, words + policy_pack.WORD.size * (offset + position))
         if word < 0x8000:
             stack.append(("atom", word))
+            depths.append(1)
         elif word in (ppt.OPC_TRUE, ppt.OPC_FALSE):
             stack.append(("const", word == ppt.OPC_TRUE))
+            depths.append(1)
         elif word == ppt.OPC_NOT and stack:
             stack[-1] = ("not", stack[-1])
+            depths[-1] += 1
         elif word in (ppt.OPC_AND, ppt.OPC_OR) and len(stack) >= 2:
             right = stack.pop()
             stack[-1] = ("and" if word == ppt.OPC_AND else "or", stack[-1], right)
+            right_depth = depths.pop()
+            depths[-1] = max(depths[-1], right_depth) + 1
         else:
             raise Refused(BROAD, "a floor edge whose program does not read")
+        if depths[-1] > MAX_TREE_DEPTH:
+            raise Refused(BROAD, "a floor edge whose program is deeper than the bound")
     if len(stack) != 1:
         raise Refused(BROAD, "a floor edge whose program does not leave one value")
     return stack[0]

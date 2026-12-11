@@ -11,7 +11,6 @@
 //! `prismpath-sandbox-run`, so the hook can name it and no interpreter is needed at run time.
 
 use super::bwrap::{self, run_sandboxed};
-use super::landlock::Layers;
 use super::landlock_run::{self, run_landlock};
 use super::observe::{self, Binding, Finished};
 use super::profile::Profile;
@@ -52,7 +51,7 @@ fn run_bwrap(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], m
 fn run_landlock_found(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, control_paths: &[String]) -> Result<SandboxResult, SandboxError> {
     let real = super::paths::realpath(workspace);
     let found = discover(real.as_os_str().as_bytes(), &bytes_of(control_paths)).map_err(|_| SandboxError::Unavailable("the workspace's control paths cannot be protected (a directory could not be listed), so the command was not run".to_string()))?;
-    run_landlock(command, workspace, profile, stdin, cwd, Layers::default(), &ControlPaths { binds: paths_of(&found.binds), pins: Vec::new() })
+    run_landlock(command, workspace, profile, stdin, cwd, &ControlPaths { binds: paths_of(&found.binds), pins: Vec::new() })
 }
 
 /// Run one shell command string with the backend named. `control_paths` are the extra control paths the hook read off

@@ -15,12 +15,18 @@ fn main() {
     #[allow(unused_mut)]
     let mut options = Options::new(Environment::from_process());
     // the program an allowed shell command is rewritten to run under: the two variables name Python's runner, and with
-    // neither set it is `prismpath-sandbox-run` beside this program. Without a runner such a command is refused.
+    // neither set it is `prismpath-sandbox-run` beside this program. A variable that is not an absolute path to a regular
+    // file only its owner can write, or one variable without the other, refuses the command. Without a runner such a
+    // command is refused.
     #[cfg(target_os = "linux")]
-    if let (Ok(python), Ok(script)) = (std::env::var("PRISMPATH_SANDBOX_PYTHON"), std::env::var("PRISMPATH_SANDBOX_RUNNER")) {
-        options.runner = Some(prismpath_hotswap_rs::agent::rewrite::Runner { python, script });
-    } else if let Ok(own) = std::env::current_exe() {
-        options.runner = prismpath_hotswap_rs::agent::rewrite::Runner::beside(&own);
+    match prismpath_hotswap_rs::agent::rewrite::Runner::from_environment(std::env::var("PRISMPATH_SANDBOX_PYTHON").ok(), std::env::var("PRISMPATH_SANDBOX_RUNNER").ok()) {
+        Some(Ok(runner)) => options.runner = Some(runner),
+        Some(Err(reason)) => options.runner_refusal = Some(reason),
+        None => {
+            if let Ok(own) = std::env::current_exe() {
+                options.runner = prismpath_hotswap_rs::agent::rewrite::Runner::beside(&own);
+            }
+        }
     }
     let text = match std::io::stdin().read_to_end(&mut raw) {
         Ok(_) => hook_within(&raw, &options, HOOK_DEADLINE),

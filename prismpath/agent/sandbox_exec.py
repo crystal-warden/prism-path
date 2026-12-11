@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import os
 import subprocess
@@ -237,12 +238,12 @@ def _landlock_child(job_text: str) -> None:
         os.closerange(errfd + 1, 1 << 16)
         os.chdir(job["cwd"])
         rules = [landlock.Rule(path, int(access)) for path, access in job["rules"]]
-        layers = job["layers"]
+        if "layers" in job:
+            raise OSError(errno.EPERM, "a job that turns a sandbox layer off is refused")      # nothing relaxes this
         if job["cgroup_procs"]:         # joined before the confinement, which forbids opening the file, and before any task is made
             with open(job["cgroup_procs"], "w", encoding="utf-8") as procs:
                 procs.write("0")
-        landlock.enforce(rules, job["abi"], net_rules=bool(layers["net_rules"]), seccomp=bool(layers["seccomp"]),
-                         scope_rules=bool(layers["scope_rules"]), nproc=job["nproc"])
+        landlock.enforce(rules, job["abi"], nproc=job["nproc"])
         os.execve(SHELL, [SHELL, "-c", job["command"]], job["env"])
     except BaseException as exc:    # noqa: BLE001
         try:

@@ -192,25 +192,34 @@ fn atom_at(image: &[u8], at: usize) -> Option<AtomRow> {
     Some((usize::from(u16_at(image, at)?), *image.get(at + 2)?, i32::from(*image.get(at + 3)?), i32_at(image, at + 4)?))
 }
 
+/// The deepest tree a program may build. A program is a stack machine, so a few words make a tree as deep as the image
+/// is long (`NOT NOT NOT ...`), and the walks over a tree and its drop recurse. A deeper program reads as no table, which
+/// `narrow` refuses as `dist:floor-broad`.
+const MAX_TREE_DEPTH: usize = 64;
+
 fn program(image: &[u8], words: usize, offset: usize, count: usize) -> Option<Tree> {
-    let mut stack: Vec<Tree> = Vec::new();
+    let mut stack: Vec<(Tree, usize)> = Vec::new();
     for position in 0..count {
         let word = u16_at(image, words + WORD * (offset + position))?;
         match word {
-            word if word < 0x8000 => stack.push(Tree::Atom(usize::from(word))),
-            OPC_TRUE | OPC_FALSE => stack.push(Tree::Const(word == OPC_TRUE)),
+            word if word < 0x8000 => stack.push((Tree::Atom(usize::from(word)), 1)),
+            OPC_TRUE | OPC_FALSE => stack.push((Tree::Const(word == OPC_TRUE), 1)),
             OPC_NOT => {
-                let top = stack.pop()?;
-                stack.push(Tree::Not(Box::new(top)));
+                let (top, depth) = stack.pop()?;
+                stack.push((Tree::Not(Box::new(top)), depth + 1));
             }
             OPC_AND | OPC_OR => {
-                let (right, left) = (stack.pop()?, stack.pop()?);
-                stack.push(if word == OPC_AND { Tree::And(Box::new(left), Box::new(right)) } else { Tree::Or(Box::new(left), Box::new(right)) });
+                let ((right, right_depth), (left, left_depth)) = (stack.pop()?, stack.pop()?);
+                let tree = if word == OPC_AND { Tree::And(Box::new(left), Box::new(right)) } else { Tree::Or(Box::new(left), Box::new(right)) };
+                stack.push((tree, left_depth.max(right_depth) + 1));
             }
             _ => return None,
         }
+        if stack.last().is_some_and(|(_, depth)| *depth > MAX_TREE_DEPTH) {
+            return None;
+        }
     }
-    (stack.len() == 1).then(|| stack.pop().expect("one value"))
+    (stack.len() == 1).then(|| stack.pop().expect("one value").0)
 }
 
 fn read_table(image: &[u8]) -> Option<Table> {

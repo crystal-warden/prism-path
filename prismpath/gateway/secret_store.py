@@ -22,6 +22,8 @@ import threading
 from pathlib import Path
 from typing import Dict, Optional
 
+from prismpath import canon
+
 FILE = "secrets.json"
 FORMAT = "prismpath.gateway-secrets/1"
 MAX_BYTES = 256 * 1024
@@ -103,10 +105,5 @@ def write(home, secrets: Dict[str, str]) -> Path:
     """Write a store of these secrets into `home`, mode 0600, replacing any there. For an operator and for tests."""
     path = Path(home) / FILE
     data = json.dumps({"format": FORMAT, "secrets": dict(secrets)}, sort_keys=True).encode("utf-8")
-    tmp = path.with_name(FILE + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    canon.durable_write_bytes(path, data, mode=0o600)
     return path

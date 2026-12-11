@@ -64,13 +64,12 @@ fn read_problem(read_end: libc::c_int) -> String {
     String::from_utf8_lossy(&bytes).to_string()
 }
 
-fn child_job(command: &str, cwd: &Path, env: &[(String, String)], abi: u32, layers: Layers, rules: &[Rule], errfd: libc::c_int) -> String {
+fn child_job(command: &str, cwd: &Path, env: &[(String, String)], abi: u32, rules: &[Rule], errfd: libc::c_int) -> String {
     serde_json::json!({
         "command": command,
         "cwd": cwd.display().to_string(),
         "env": env,
         "abi": abi,
-        "layers": [layers.net_rules, layers.seccomp, layers.scope_rules],
         "rules": rules.iter().map(|rule| serde_json::json!([rule.path.display().to_string(), rule.access])).collect::<Vec<_>>(),
         "errfd": errfd,
     })
@@ -104,12 +103,13 @@ pub fn run_child(job_text: &str) -> i32 {
     }
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
     let rules: Vec<Rule> = job["rules"].as_array().map(|list| list.iter().map(|pair| Rule { path: PathBuf::from(text(&pair[0])), access: pair[1].as_u64().unwrap_or(0) }).collect()).unwrap_or_default();
-    let flag = |index: usize| job["layers"][index].as_bool().unwrap_or(true);
-    let layers = Layers { net_rules: flag(0), seccomp: flag(1), scope_rules: flag(2) };
+    if job.get("layers").is_some() {
+        return tell("a job that turns a sandbox layer off is refused".to_string());      // nothing relaxes this
+    }
     if let Err(error) = std::env::set_current_dir(text(&job["cwd"])) {
         return tell(format!("{error}"));
     }
-    if let Err(error) = landlock::enforce(&rules, job["abi"].as_u64().map(|abi| abi as u32), layers, None) {
+    if let Err(error) = landlock::enforce(&rules, job["abi"].as_u64().map(|abi| abi as u32), None) {
         return tell(format!("{error}"));
     }
     let env: Vec<(String, String)> = job["env"].as_array().map(|list| list.iter().map(|pair| (text(&pair[0]), text(&pair[1]))).collect()).unwrap_or_default();
@@ -274,13 +274,23 @@ fn command_environment(scratch: Option<&Path>) -> Vec<(String, String)> {
 /// Run one shell command string with the Landlock backend: build the confinement, fork, confine the child, exec
 /// `bash -c`. The same inputs as the bubblewrap backend for a no network profile, and the same result. A host or a
 /// profile that cannot be confined is `Unavailable`, and the command is not run.
-pub fn run_landlock(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
-    run_landlock_by(command, workspace, profile, stdin, cwd, layers, controls, &process_limit::METHODS)
+pub fn run_landlock(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
+    run_landlock_by(command, workspace, profile, stdin, cwd, controls, &process_limit::METHODS)
 }
 
 /// `run_landlock` with the ways to hold the process limit that may be tried, in order.
+pub fn run_landlock_by(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, controls: &ControlPaths, limit_methods: &[&str]) -> Result<SandboxResult, SandboxError> {
+    run_landlock_layers(command, workspace, profile, stdin, cwd, Layers::default(), controls, limit_methods)
+}
+
+/// `run_landlock` with the layers the caller names. Only the tests can make a `Layers` other than the default.
+#[cfg(feature = "test-support")]
+pub fn run_landlock_with_layers(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
+    run_landlock_layers(command, workspace, profile, stdin, cwd, layers, controls, &process_limit::METHODS)
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn run_landlock_by(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths, limit_methods: &[&str]) -> Result<SandboxResult, SandboxError> {
+fn run_landlock_layers(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths, limit_methods: &[&str]) -> Result<SandboxResult, SandboxError> {
     let why = refusal(profile);
     if !why.is_empty() {
         return Err(SandboxError::Unavailable(format!("{why}, so the command was not run")));
@@ -320,7 +330,7 @@ fn run_in_scratch(command: &str, workspace: &Path, where_to: &Path, profile: &Pr
     unsafe {
         libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
     }
-    let mut confinement = Confinement::prepare(&rules, abi, layers, nproc).map_err(|error| unavailable(format!("the Landlock sandbox could not be applied: {error}")))?;
+    let mut confinement = Confinement::prepare_layers(&rules, abi, layers, nproc).map_err(|error| unavailable(format!("the Landlock sandbox could not be applied: {error}")))?;
     let procs = match limit.procs_file() {
         Some(path) => Some(std::fs::OpenOptions::new().write(true).open(&path).map_err(|error| unavailable(format!("the process limit's cgroup could not be joined: {error}")))?),
         None => None,
@@ -332,10 +342,13 @@ fn run_in_scratch(command: &str, workspace: &Path, where_to: &Path, profile: &Pr
     let mut process;
     let mut error_read = None;
     if scoped {
+        if layers != Layers::default() {
+            return Err(unavailable("a run with a layer of the confinement off cannot be made inside a systemd scope".to_string()));
+        }
         // The scope has to be made by systemd-run before the confinement, which forbids the sockets it needs, so a copy of
         // this program started inside the scope applies the confinement and execs the command.
         let (read_end, write_end) = error_pipe().map_err(|error| unavailable(format!("the Landlock sandbox could not be started: {error}")))?;
-        let job = child_job(command, where_to, &env, abi, layers, &rules, write_end);
+        let job = child_job(command, where_to, &env, abi, &rules, write_end);
         let mut line = limit.prefix(false, false);
         line.extend(child_command());
         line.push(CHILD_FLAG.to_string());

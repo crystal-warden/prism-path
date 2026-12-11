@@ -1288,7 +1288,6 @@ pub fn read_witness(paths: &[String], node: Option<&[u8; 32]>) -> (Option<Witnes
 
 /// SI6: the directories of `paths` that exist and are group or other writable, or not owned by the effective uid.
 pub fn exposed(paths: &[String]) -> Vec<String> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: POSIX geteuid() has no preconditions and never fails.
@@ -1307,16 +1306,10 @@ pub fn exposed(paths: &[String]) -> Vec<String> {
         }
         found
     }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-        Vec::new()
-    }
 }
 
 /// SI6: set every directory under `paths` to mode 0700 and every file in them to mode 0600 recursively.
 pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fn walk(dir: &std::path::Path) -> Result<(), HostError> {
@@ -1340,10 +1333,6 @@ pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
                 walk(path)?;
             }
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
     }
     Ok(())
 }

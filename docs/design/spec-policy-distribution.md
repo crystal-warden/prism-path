@@ -1931,7 +1931,7 @@ of open cases. Every pull request this table once listed as in review is merged.
 | Case 105, one policy on a host, an agent and a cFS table | #155 | - | #155 | - | none |
 | Cases 137 and 138, a release id that names an artifact not staged | built | #151 | built | - | none |
 | C durable state, an unsaved floor override and a failed save | - | - | #152 | - | none. It has no case number |
-| 21.8, state integrity (SI1 to SI11) | built | built (SI1 to SI10) | built (SI1 to SI9) | - | none. SI11 is the agent home's, Python only |
+| 21.8, state integrity (SI1 to SI11) | built | built (SI1 to SI11) | built (SI1 to SI9) | - | none. SI11 is the agent home's, built in Python and in Rust (`agent/floor.rs`, `floor_log.rs`) |
 
 Built with the `xdp` section (#154): the edge loads its action floor in every table it loads, as a floor
 node reached first, and counts the floor's passes as floor answers with no `would` and no override (AF7).

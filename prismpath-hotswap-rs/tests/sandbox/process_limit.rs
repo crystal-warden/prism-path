@@ -8,7 +8,7 @@
 use crate::common::{python_for_cross_language, python_path_for_cross_language, Scratch};
 use crate::Case;
 use prismpath_hotswap_rs::sandbox::bwrap;
-use prismpath_hotswap_rs::sandbox::landlock::{self, Layers};
+use prismpath_hotswap_rs::sandbox::landlock;
 use prismpath_hotswap_rs::sandbox::landlock_run::run_landlock_by;
 use prismpath_hotswap_rs::sandbox::process_limit as limit;
 use prismpath_hotswap_rs::sandbox::profile::Profile;
@@ -138,7 +138,7 @@ fn landlock_run(methods: &[&str], command: &str) -> Option<SandboxResult> {
         return None;
     }
     let workspace = Scratch::new("limit_ws");
-    Some(run_landlock_by(command, &workspace, &profile(), b"", "", Layers::default(), &ControlPaths::default(), methods).unwrap())
+    Some(run_landlock_by(command, &workspace, &profile(), b"", "", &ControlPaths::default(), methods).unwrap())
 }
 
 fn bwrap_run(methods: &[&str], command: &str) -> Option<SandboxResult> {

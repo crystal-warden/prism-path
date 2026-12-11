@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from prismpath import canon
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.agent import hook_errors, outcome_text
 from prismpath.agent.manifest_home import RESET_NOTICE  # noqa: F401 - `status` reads it, and tests import it here
@@ -136,9 +137,7 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
             agreed = False
         if agreed:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(after_text, encoding="utf-8")
-            os.replace(tmp, path)
+            canon.durable_write_bytes(path, after_text.encode("utf-8"))
             settings_state = "written"
         else:
             settings_state = "not written"
@@ -474,11 +473,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             for name, data in ((POLICY_FILE, image),
                                (ATTESTATION_FILE, _attestation(home, image, label, manifest_sha256=named,
                                                                generation=generation))):
-                tmp = home / (name + ".tmp")
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                os.replace(tmp, home / name)
+                canon.durable_write_bytes(home / name, data, mode=0o600)
         # then the signed floor names what is in force: a crash before it leaves a floor that names something else
         if staging is not None:
             manifest_home.install(home, staging)

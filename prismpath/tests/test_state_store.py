@@ -4,6 +4,7 @@
 pinned, so a refactor that drops an fsync or a directory sync fails here and not in a crash nobody saw. The
 counts were measured on the store as it was before it moved out of `distribution/pep.py`."""
 import os
+import re
 import stat
 import threading
 
@@ -45,7 +46,8 @@ def ops(monkeypatch):
 
     def short(path):
         parts = os.fspath(path).split(os.sep)
-        return "/".join(parts[-2:])
+        # a temporary name is unique per write (process id and a token), so it is read as `.tmp`
+        return re.sub(r"\.\d+\.[0-9a-f]{8}\.tmp$", ".tmp", "/".join(parts[-2:]))
 
     def fsync(descriptor):
         seq.append(("fsync", short(os.readlink(f"/proc/self/fd/{descriptor}"))))
@@ -238,3 +240,29 @@ def test_a_trust_store_save_syncs_its_rename_so_a_crash_keeps_the_new_time_floor
     trust.save(str(tmp_path / "dist" / "trust.json"))
     assert ops == [("fsync", "dist/trust.json.tmp"), ("replace", "dist/trust.json.tmp", "dist/trust.json"),
                    ("fsync", f"{tmp_path.name}/dist")]
+
+
+def test_an_atomic_write_replaces_the_target_whole_with_a_temp_name_of_its_own_and_leaves_none_behind(tmp_path, monkeypatch):
+    target = tmp_path / "state.json"
+    seen = []
+    real_replace = os.replace
+    monkeypatch.setattr(os, "replace", lambda source, to, *a, **k: (seen.append(os.fspath(source)), real_replace(source, to, *a, **k))[1])
+    canon.atomic_write_bytes(target, b"one")
+    canon.atomic_write_bytes(target, b"two", mode=0o600)
+    canon.atomic_write(target, "three")
+    assert target.read_bytes() == b"three"
+    assert sorted(os.listdir(tmp_path)) == ["state.json"], "no temporary file is left"
+    assert len(set(seen)) == 3 and all(name.endswith(".tmp") and f".{os.getpid()}." in name for name in seen)
+
+
+def test_a_failed_atomic_write_keeps_the_old_file_and_removes_its_temp_file(tmp_path, monkeypatch):
+    target = tmp_path / "state.json"
+    canon.atomic_write_bytes(target, b"old")
+
+    def refuse(source, to, *a, **k):
+        raise OSError("disk gone")
+    monkeypatch.setattr(os, "replace", refuse)
+    for write in (lambda: canon.atomic_write_bytes(target, b"new"), lambda: canon.atomic_write(target, "new")):
+        with pytest.raises(OSError):
+            write()
+    assert target.read_bytes() == b"old" and sorted(os.listdir(tmp_path)) == ["state.json"]

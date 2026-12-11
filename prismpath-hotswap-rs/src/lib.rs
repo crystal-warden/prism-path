@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! prismpath-hotswap-rs — the secure policy hot-swap, natively.
+//! The Rust implementation of the PrismPath enforcement side, a second full implementation that the shared corpora hold
+//! to the Python reference. It holds the secure policy hot swap, the distribution enforcement point, the agent hook and
+//! its sandbox, the MCP and egress proxies, the gateway, the core image evaluator with its evidence, the run store and
+//! the seals.
 //!
-//! Faithful port of `prismpath/hotswap/policy_pack.py` (Authorized + Envelope-bounded gates) and
-//! `prismpath/hotswap/policy_host.py` (Attested + Audited-and-atomic host), per
-//! `docs/design/spec-secure-hotswap.md`. The `.ppt` image is a READ-ONLY input — same as the
-//! Python reference, nothing here touches the compiler or the image bytes, so certified hashes
-//! stay exactly what the FPGA/eBPF evidence rows cite.
+//! The hot swap is the port of `prismpath/hotswap/policy_pack.py` (the authorized and envelope bounded gates) and
+//! `prismpath/hotswap/policy_host.py` (the attested, audited and atomic host), per `docs/design/spec-secure-hotswap.md`.
+//! The `.ppt` image is a read only input, as in the Python reference: nothing here touches the compiler or the image
+//! bytes, so certified hashes stay what the FPGA and eBPF evidence rows cite.
 //!
 //! Cross-language contract (gated in `tests/`): a manifest or envelope is a canon/2 document that
 //! names its encoding, and its signature is Ed25519 over the canon/2 domain and its canon/2 bytes
@@ -15,9 +17,8 @@
 //! `manifest:bad-format`. Every refusal uses the same stable reason strings
 //! the Python tests and audit rows pin.
 //!
-//! Key files: public keys are raw 32-byte Ed25519 (both runtimes read them); private keys here
-//! are raw 32-byte seeds written 0600 (Python's are PEM/PKCS8 — private keys are never shared
-//! across runtimes, only public keys and signatures are).
+//! Key files: a public key is a file of its 32 raw Ed25519 bytes, and a private key is an unencrypted PKCS8 PEM file
+//! written 0600, so one key file works in both runtimes (`keys`).
 //!
 //! # Layers
 //!
@@ -44,12 +45,16 @@ use prismpath_rs::durable::{self, CanonicalError};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+// The crate builds on unix only: `keys`, `run_seal` and the agent use unix file modes and calls with no gate, so a
+// `cfg(unix)` on one module said something the rest of the crate did not hold. A build elsewhere stops here and says so.
+#[cfg(not(unix))]
+compile_error!("prismpath-hotswap-rs builds on unix only");
+
 #[cfg(target_os = "linux")]
 pub mod agent_egress;
 #[cfg(target_os = "linux")]
 pub mod agent_mcp;
 pub mod agent_policy;
-#[cfg(unix)]
 pub mod agent;
 pub mod audit_log;
 pub mod core_evidence;
