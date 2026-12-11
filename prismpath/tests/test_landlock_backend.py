@@ -22,6 +22,7 @@ import pytest
 from prismpath.agent import landlock, sandbox_exec
 from prismpath.agent.profile import STRICTEST, Profile
 from prismpath.agent.sandbox_exec import SandboxUnavailable
+from prismpath.tests.landlock_layers_support import run_landlock_with_layers
 
 REQUIRE = os.environ.get("PRISMPATH_REQUIRE_LANDLOCK") == "1"
 ABI = landlock.abi_version()
@@ -212,7 +213,8 @@ def _adversary(arena, backend, **switches):
     (ws / "src" / "made.txt").unlink(missing_ok=True)
     hook = (str(ws / INSIDE_HOOK),)
     if backend == "landlock":
-        done = sandbox_exec.run_landlock("python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", control_paths=hook, **switches)
+        runner = run_landlock_with_layers if switches else sandbox_exec.run_landlock
+        done = runner("python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", control_paths=hook, **switches)
     else:
         done = sandbox_exec.run_backend("bwrap", "python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", mount=str(ws),
                                         control_paths=hook)
@@ -308,9 +310,38 @@ def test_landlocks_own_tcp_rules_alone_stop_a_tcp_connect(arena):
     result, done = _adversary(arena, "landlock", seccomp=False)
     assert result["connect"] is False and b"connect" in done.stderr
     assert result["unix"] is True       # Landlock does not handle a unix socket by path before ABI 9 (seccomp does)
-    bind = sandbox_exec.run_landlock(
+    bind = run_landlock_with_layers(
         "python3 -c \"import socket; socket.socket().bind(('127.0.0.1', 0))\"", arena["ws"], stdin=b"", seccomp=False)
     assert bind.returncode != 0 and b"PermissionError" in bind.stderr
+
+
+def test_no_production_signature_takes_a_layer_switch():
+    import inspect
+    for function in (landlock.enforce, landlock.run_landlock, sandbox_exec.run_landlock):
+        assert not {"net_rules", "seccomp", "scope_rules", "layers"} & set(inspect.signature(function).parameters)
+
+
+@needs_landlock
+def test_a_job_that_turns_a_layer_off_is_refused_without_the_test_marker(arena, monkeypatch):
+    monkeypatch.delenv(landlock.LAYERS_MARKER, raising=False)
+    with pytest.raises(OSError, match="refused outside the tests"):
+        landlock.enforce_job([], ABI, None, {"net_rules": True, "seccomp": False, "scope_rules": True})
+    done = run_landlock_with_layers("echo ran", arena["ws"], stdin=b"", seccomp=False)
+    assert done.stdout == b"ran\n"      # the marker rides only in a child the private runner starts
+
+
+@needs_landlock
+def test_a_hand_written_job_with_a_layer_off_does_not_run_the_command(arena):
+    import subprocess, sys
+    r, w = os.pipe()
+    job = json.dumps({"command": "echo ran", "cwd": str(arena["ws"]), "env": {}, "abi": ABI, "nproc": 100, "errfd": w,
+                      "rules": [], "layers": {"net_rules": True, "seccomp": False, "scope_rules": True}})
+    env = {k: v for k, v in os.environ.items() if k != landlock.LAYERS_MARKER}
+    done = subprocess.run([sys.executable, "-I", str(landlock.RUNNER), "--landlock-child", job], pass_fds=(w,),
+                          capture_output=True, env=env)
+    os.close(w)
+    assert b"ran" not in done.stdout and b"refused outside the tests" in os.read(r, 4096)
+    os.close(r)
 
 
 @needs_landlock

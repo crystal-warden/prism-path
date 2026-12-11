@@ -176,7 +176,18 @@ fn command_environment(scratch: Option<&Path>) -> Vec<(String, String)> {
 /// Run one shell command string with the Landlock backend: build the confinement, fork, confine the child, exec
 /// `bash -c`. The same inputs as the bubblewrap backend for a no network profile, and the same result. A host or a
 /// profile that cannot be confined is `Unavailable`, and the command is not run.
-pub fn run_landlock(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
+pub fn run_landlock(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
+    run_landlock_layers(command, workspace, profile, stdin, cwd, Layers::default(), controls)
+}
+
+/// `run_landlock` with the layers the caller names. Only the tests can make a `Layers` other than the default.
+#[cfg(feature = "test-support")]
+pub fn run_landlock_with_layers(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
+    run_landlock_layers(command, workspace, profile, stdin, cwd, layers, controls)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_landlock_layers(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
     let why = refusal(profile);
     if !why.is_empty() {
         return Err(SandboxError::Unavailable(format!("{why}, so the command was not run")));
@@ -215,7 +226,7 @@ fn run_in_scratch(command: &str, workspace: &Path, where_to: &Path, profile: &Pr
     unsafe {
         libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
     }
-    let confinement = Confinement::prepare(&rules, abi, layers, Some(nproc)).map_err(|error| unavailable(format!("the Landlock sandbox could not be applied: {error}")))?;
+    let confinement = Confinement::prepare_layers(&rules, abi, layers, Some(nproc)).map_err(|error| unavailable(format!("the Landlock sandbox could not be applied: {error}")))?;
     let mut process = Command::new(SHELL);
     process.arg("-c").arg(command).env_clear().envs(env).current_dir(where_to);
     process.stdin(feed.map_or_else(Stdio::null, Stdio::from));

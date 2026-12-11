@@ -226,9 +226,7 @@ def _landlock_child(job_text: str) -> None:
         os.closerange(errfd + 1, 1 << 16)
         os.chdir(job["cwd"])
         rules = [landlock.Rule(path, int(access)) for path, access in job["rules"]]
-        layers = job["layers"]
-        landlock.enforce(rules, job["abi"], net_rules=bool(layers["net_rules"]), seccomp=bool(layers["seccomp"]),
-                         scope_rules=bool(layers["scope_rules"]), nproc=int(job["nproc"]))
+        landlock.enforce_job(rules, job["abi"], int(job["nproc"]), job.get("layers"))
         os.execve(SHELL, [SHELL, "-c", job["command"]], job["env"])
     except BaseException as exc:    # noqa: BLE001
         try:

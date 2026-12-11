@@ -10,7 +10,6 @@
 //! (`--control-bind`, `--control-pin`) and runs the command.
 
 use super::bwrap::{self, run_sandboxed};
-use super::landlock::Layers;
 use super::landlock_run::{self, run_landlock};
 use super::profile::Profile;
 use super::{ControlPaths, SandboxError, SandboxResult};
@@ -38,7 +37,7 @@ pub fn run_backend(backend: &str, command: &str, workspace: &Path, profile: &Pro
             other => return other,
         }
     }
-    run_landlock(command, workspace, profile, stdin, cwd, Layers::default(), controls)
+    run_landlock(command, workspace, profile, stdin, cwd, controls)
 }
 
 /// What the runner was asked for, parsed from its arguments.
