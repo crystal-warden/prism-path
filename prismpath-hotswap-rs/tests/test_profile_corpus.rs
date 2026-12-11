@@ -70,8 +70,9 @@ fn every_image_compiles_to_the_profile_python_compiled() {
             (Err(failure), Some(text)) => {
                 errors += 1;
                 let text = text.as_str().unwrap();
-                // the words of "does not load" are the core's own, which Python and Rust spell differently (DIVERGENCES.md)
-                if text.starts_with("the image does not load") {
+                // the words of "does not load" are the core's own, which Python and Rust spell differently (DIVERGENCES.md), except for an
+                // image that reads an information point's evidence, whose words are the agent policy's and are the same
+                if text.starts_with("the image does not load") && !text.ends_with("and that point is not bound") {
                     assert!(failure.0.starts_with("the image does not load"), "{label}: {failure}");
                 } else {
                     assert_eq!(failure.0, text, "{label}");

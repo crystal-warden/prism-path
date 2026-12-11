@@ -5160,6 +5160,20 @@
   },
   {
    "answer": {
+    "error": "the image does not load: policy:out-of-domain: the policy reads behaviour_preserving, which only the information point parse supplies, and that point is not bound"
+   },
+   "image": "reads-parse-evidence",
+   "role": "bash"
+  },
+  {
+   "answer": {
+    "error": "the image does not load: policy:out-of-domain: the policy reads behaviour_preserving, which only the information point parse supplies, and that point is not bound"
+   },
+   "image": "reads-parse-evidence",
+   "role": "agent"
+  },
+  {
+   "answer": {
     "error": "field 'budget' is an int with 1001 values, past the 64 the walk enumerates"
    },
    "image": "wide-int",
@@ -31471,6 +31485,714 @@
     }
    ],
    "sha256": "d468cd80ec2d818097ee0b35479867897a64108015dc9516fcf2ea4d47482268"
+  },
+  {
+   "base": "default",
+   "fields_added": {
+    "behaviour_preserving": "bool",
+    "edit_kind": "category"
+   },
+   "fields_removed": [],
+   "name": "reads-parse-evidence",
+   "rules": [
+    {
+     "target": "escalate_127",
+     "when": [
+      "and",
+      [
+       "cmp",
+       "tool",
+       "==",
+       [
+        "str",
+        "write_file"
+       ]
+      ],
+      [
+       "cmp",
+       "edit_kind",
+       "==",
+       [
+        "str",
+        "code"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "refuse_104",
+     "when": [
+      "or",
+      [
+       "cmp",
+       "git_op",
+       "==",
+       [
+        "str",
+        "unknown"
+       ]
+      ],
+      [
+       "cmp",
+       "path_scope",
+       "==",
+       [
+        "str",
+        "unknown"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "refuse_105",
+     "when": [
+      "truthy",
+      "kill_by_pattern"
+     ]
+    },
+    {
+     "target": "refuse_106",
+     "when": [
+      "or",
+      [
+       "cmp",
+       "command_class",
+       "==",
+       [
+        "str",
+        "network"
+       ]
+      ],
+      [
+       "cmp",
+       "git_op",
+       "==",
+       [
+        "str",
+        "network"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "refuse_130",
+     "when": [
+      "or",
+      [
+       "in",
+       "net_dest",
+       [
+        [
+         "str",
+         "allowed_host"
+        ],
+        [
+         "str",
+         "other"
+        ],
+        [
+         "str",
+         "unknown"
+        ]
+       ]
+      ],
+      [
+       "and",
+       [
+        "cmp",
+        "tool",
+        "==",
+        [
+         "str",
+         "connect"
+        ]
+       ],
+       [
+        "cmp",
+        "net_dest",
+        "==",
+        [
+         "str",
+         "none"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "refuse_128",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ],
+       [
+        "in",
+        "git_op",
+        [
+         [
+          "str",
+          "local_write"
+         ],
+         [
+          "str",
+          "mutating"
+         ]
+        ]
+       ]
+      ],
+      [
+       "truthy",
+       "path_control"
+      ]
+     ]
+    },
+    {
+     "target": "refuse_107",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ]
+      ],
+      [
+       "truthy",
+       "path_in_toolchain"
+      ]
+     ]
+    },
+    {
+     "target": "refuse_108",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ]
+      ],
+      [
+       "truthy",
+       "path_glob"
+      ]
+     ]
+    },
+    {
+     "target": "refuse_109",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ]
+      ],
+      [
+       "truthy",
+       "path_traversal"
+      ]
+     ]
+    },
+    {
+     "target": "refuse_110",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ]
+      ],
+      [
+       "truthy",
+       "path_symlink"
+      ]
+     ]
+    },
+    {
+     "target": "refuse_111",
+     "when": [
+      "cmp",
+      "path_scope",
+      "==",
+      [
+       "str",
+       "outside"
+      ]
+     ]
+    },
+    {
+     "target": "refuse_112",
+     "when": [
+      "cmp",
+      "git_op",
+      "==",
+      [
+       "str",
+       "mutating"
+      ]
+     ]
+    },
+    {
+     "target": "escalate_175",
+     "when": [
+      "cmp",
+      "zone_hold",
+      "==",
+      [
+       "str",
+       "linked"
+      ]
+     ]
+    },
+    {
+     "target": "escalate_174",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ]
+      ],
+      [
+       "cmp",
+       "zone_contract",
+       "==",
+       [
+        "str",
+        "breaks"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "escalate_132",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ],
+       [
+        "cmp",
+        "git_op",
+        "==",
+        [
+         "str",
+         "local_write"
+        ]
+       ]
+      ],
+      [
+       "in",
+       "zone_reach",
+       [
+        [
+         "str",
+         "protected"
+        ],
+        [
+         "str",
+         "unknown"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "escalate_174",
+     "when": [
+      "and",
+      [
+       "or",
+       [
+        "in",
+        "tool",
+        [
+         [
+          "str",
+          "write_file"
+         ],
+         [
+          "str",
+          "delete_path"
+         ]
+        ]
+       ],
+       [
+        "cmp",
+        "command_class",
+        "==",
+        [
+         "str",
+         "mutating"
+        ]
+       ]
+      ],
+      [
+       "cmp",
+       "zone_contract",
+       "==",
+       [
+        "str",
+        "unknown"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "escalate_125",
+     "when": [
+      "cmp",
+      "command_class",
+      "==",
+      [
+       "str",
+       "mutating"
+      ]
+     ]
+    },
+    {
+     "target": "escalate_124",
+     "when": [
+      "or",
+      [
+       "cmp",
+       "tool",
+       "==",
+       [
+        "str",
+        "unknown"
+       ]
+      ],
+      [
+       "cmp",
+       "command_class",
+       "==",
+       [
+        "str",
+        "unknown"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "allow",
+     "when": [
+      "and",
+      [
+       "cmp",
+       "git_op",
+       "==",
+       [
+        "str",
+        "push"
+       ]
+      ],
+      [
+       "cmp",
+       "remote_class",
+       "==",
+       [
+        "str",
+        "allowed"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "escalate_113",
+     "when": [
+      "cmp",
+      "git_op",
+      "==",
+      [
+       "str",
+       "push"
+      ]
+     ]
+    },
+    {
+     "target": "allow",
+     "when": [
+      "and",
+      [
+       "cmp",
+       "tool",
+       "==",
+       [
+        "str",
+        "connect"
+       ]
+      ],
+      [
+       "cmp",
+       "net_dest",
+       "==",
+       [
+        "str",
+        "model_api"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "allow",
+     "when": [
+      "and",
+      [
+       "in",
+       "tool",
+       [
+        [
+         "str",
+         "list_dir"
+        ],
+        [
+         "str",
+         "read_file"
+        ],
+        [
+         "str",
+         "write_file"
+        ],
+        [
+         "str",
+         "delete_path"
+        ]
+       ]
+      ],
+      [
+       "cmp",
+       "path_scope",
+       "==",
+       [
+        "str",
+        "workspace"
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "allow",
+     "when": [
+      "and",
+      [
+       "cmp",
+       "tool",
+       "==",
+       [
+        "str",
+        "run_command"
+       ]
+      ],
+      [
+       "cmp",
+       "command_class",
+       "==",
+       [
+        "str",
+        "read_only"
+       ]
+      ],
+      [
+       "in",
+       "path_scope",
+       [
+        [
+         "str",
+         "none"
+        ],
+        [
+         "str",
+         "workspace"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "target": "allow",
+     "when": [
+      "and",
+      [
+       "in",
+       "git_op",
+       [
+        [
+         "str",
+         "local_read"
+        ],
+        [
+         "str",
+         "local_write"
+        ]
+       ]
+      ],
+      [
+       "in",
+       "path_scope",
+       [
+        [
+         "str",
+         "none"
+        ],
+        [
+         "str",
+         "workspace"
+        ]
+       ]
+      ]
+     ]
+    }
+   ],
+   "sha256": "704b118132603cc9ade6062cc5b7fbb19f8f63a88bad80dffeb0d7e81437ddb2"
   },
   {
    "base": "strict",

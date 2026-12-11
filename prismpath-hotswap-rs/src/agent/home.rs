@@ -16,7 +16,7 @@ use prismpath_rs::canon2::Doc;
 
 use super::legacy;
 use super::manifest;
-use super::points::{dominance_failure, implied_points};
+use super::information_points::{dominance_failure, implied_information_points};
 use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS, PARSE_DOMAIN_JSON};
 use crate::core_image::{Policy, ReadingDomain};
 use crate::dist::envelope;
@@ -162,14 +162,14 @@ fn declared_names(image: &Doc) -> Vec<String> {
 /// hook builds them: the `parse` point, whose fields the hook never supplies, so each reads its restrictive value exactly as
 /// the Python hook reads it. A field of any other point is not built here, and the image is refused as it was before.
 pub(crate) fn implied_of(image: &Doc) -> Vec<String> {
-    implied_points(&declared_names(image))
+    implied_information_points(&declared_names(image))
 }
 
 /// Whether every field an image declares beyond the classifier's belongs to the `parse` point.
 fn reads_parse_only(image: &Doc) -> bool {
     let implied = implied_of(image);
     implied == ["parse"]
-        && declared_names(image).iter().all(|name| CLASSIFIER_FIELDS.contains(&name.as_str()) || super::points::catalog().get(name).is_some_and(|field| field.point == "parse"))
+        && declared_names(image).iter().all(|name| CLASSIFIER_FIELDS.contains(&name.as_str()) || super::information_points::catalog().get(name).is_some_and(|field| field.information_point == "parse"))
 }
 
 /// The reading domain an image is read under: the agent's with the `parse` point when the image reads its evidence, else the
@@ -267,7 +267,7 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     let bare = image.strip_suffix(b"\n").unwrap_or(&image);
     let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
     let policy = policy_of(&image)?;
-    let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach"), implied_points: implied_of(&document) };
+    let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach"), implied_information_points: implied_of(&document) };
     let terms = manifest::recorded(home, &authority_raw, &facts, &manifest::Attested { named, generation }, now).map_err(error)?;
     Ok(Checked { policy, terms })
 }

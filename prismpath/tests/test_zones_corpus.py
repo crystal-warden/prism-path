@@ -78,9 +78,10 @@ def test_the_attestation_the_recipes_write_is_the_one_zones_sign_writes(tmp_path
 def test_the_hook_corpus_holds_a_zone_home_of_each_kind():
     cases = [case for case in json.loads((REPO / "prismpath" / "portable" / "conformance" / "hook_io.json").read_text(encoding="utf-8"))["cases"]
              if "zone_home" in case]
-    assert len(cases) == 200
-    # 136 homes with a scripted information point, and 64 that run the Context Cloud adapter over an index and project files
-    assert sum(case["zone_home"].get("adapter") == "contextcloud" for case in cases) == 64
+    assert len(cases) == 238
+    # 136 homes with a scripted information point, and 102 that run the Context Cloud adapter over an index and project files
+    # (64, and the 38 probes of the two homes that read an edit of a file that defines no protected code)
+    assert sum(case["zone_home"].get("adapter") == "contextcloud" for case in cases) == 102
     readings = {line["reading"]["zone_reach"] for case in cases for line in case["results"]["default"]["journal"]}
     assert readings == {"none", "protected", "unknown"}
     recorded = {key for case in cases for line in case["results"]["default"]["journal"] for key in line}

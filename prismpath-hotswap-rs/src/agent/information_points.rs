@@ -25,7 +25,7 @@ use crate::core_image::{DecisionKind, Policy};
 #[derive(Debug, Clone)]
 pub struct EvidenceField {
     pub name: String,
-    pub point: String,
+    pub information_point: String,
     pub values: Vec<FieldValue>,
     pub restrictive: FieldValue,
     /// The (weaker, stronger) pairs of values the check holds a policy to (`catalog.weaker_pairs`).
@@ -53,7 +53,7 @@ pub fn catalog() -> &'static BTreeMap<String, EvidenceField> {
             .map(|(name, field)| {
                 let values = field["values"].as_array().expect("values").iter().map(value_of).collect();
                 let pairs = field["pairs"].as_array().expect("pairs").iter().map(|pair| (value_of(&pair[0]), value_of(&pair[1]))).collect();
-                let held = EvidenceField { name: name.clone(), point: field["point"].as_str().expect("point").to_string(), values, restrictive: value_of(&field["restrictive"]), pairs };
+                let held = EvidenceField { name: name.clone(), information_point: field["point"].as_str().expect("point").to_string(), values, restrictive: value_of(&field["restrictive"]), pairs };
                 (name.clone(), held)
             })
             .collect()
@@ -62,12 +62,12 @@ pub fn catalog() -> &'static BTreeMap<String, EvidenceField> {
 
 /// `implied_information_points`: the points whose evidence fields the image declares, sorted. A field that is neither the
 /// classifier's nor a point's names no point here, and the image's own checks refuse it.
-pub fn implied_points(declared: &[String]) -> Vec<String> {
+pub fn implied_information_points(declared: &[String]) -> Vec<String> {
     let known: Vec<&String> = declared.iter().filter(|name| !CLASSIFIER_FIELDS.contains(&name.as_str())).collect();
-    let mut points: Vec<String> = known.iter().filter_map(|name| catalog().get(name.as_str())).map(|field| field.point.clone()).collect();
-    points.sort();
-    points.dedup();
-    points
+    let mut information_points: Vec<String> = known.iter().filter_map(|name| catalog().get(name.as_str())).map(|field| field.information_point.clone()).collect();
+    information_points.sort();
+    information_points.dedup();
+    information_points
 }
 
 /// The ranks of a decision, `target.ORDER`: refuse below escalate below allow.
@@ -303,8 +303,8 @@ fn repr(value: &FieldValue) -> String {
 /// `dominance`: the first field, in name order, whose weaker values the policy decides more permissively than its stronger
 /// ones, as the sentence `manifest_home.governed` raises, or None when the rules hold. A field the rules cannot be
 /// checked over, or a rule the search does not read, is a finding too: such a policy is refused and not walked over every reading.
-pub fn dominance_failure(policy: &Policy, points: &[String]) -> Option<String> {
-    let bound: Vec<&EvidenceField> = catalog().values().filter(|field| points.contains(&field.point) && policy.fields.contains(&field.name)).collect();
+pub fn dominance_failure(policy: &Policy, information_points: &[String]) -> Option<String> {
+    let bound: Vec<&EvidenceField> = catalog().values().filter(|field| information_points.contains(&field.information_point) && policy.fields.contains(&field.name)).collect();
     for field in bound {
         let name = field.name.as_str();
         let message = match domain_classes(std::slice::from_ref(&policy.doc), &policy.domain, &[name], false) {

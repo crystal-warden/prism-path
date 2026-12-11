@@ -142,7 +142,7 @@ def _parse_homes() -> dict:
     return {home["name"]: home for home in _committed()["manifest_homes"] if home["name"].startswith("parse-")}
 
 
-def test_a_home_that_reads_the_parse_point_gives_every_reading_the_restrictive_values():
+def test_a_home_that_reads_the_parse_information_point_gives_every_reading_the_restrictive_values():
     """The hook never asks the `parse` point, so each reading of such a home holds `code` and `false` whatever the call is,
     and a rule that asks on a code edit holds on every write while one that allows an inert edit never does."""
     homes = _parse_homes()
@@ -156,7 +156,7 @@ def test_a_home_that_reads_the_parse_point_gives_every_reading_the_restrictive_v
     assert 1 in writes, "a write to a Python file asks in the default starter once it reads the parse point"
 
 
-def test_a_home_whose_image_or_manifest_does_not_match_the_parse_point_is_refused_with_the_words_of_python():
+def test_a_home_whose_image_or_manifest_does_not_match_the_parse_information_point_is_refused_with_the_words_of_python():
     homes = _parse_homes()
     expected = {"parse-weaker-edit-kind-allowed": "the policy's rules over edit_kind fail closed only as allows",
                 "parse-weaker-behaviour-allowed": "the policy's rules over behaviour_preserving fail closed only as allows",

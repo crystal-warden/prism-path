@@ -361,7 +361,7 @@ fn terms_of(manifest: &Manifest, files: &std::collections::BTreeMap<String, Vec<
     let mut named = manifest.list("points");
     named.sort();
     if named != implied {
-        let spell = |points: &[String]| if points.is_empty() { "no point".to_string() } else { points.join(", ") };
+        let spell = |names: &[String]| if names.is_empty() { "no point".to_string() } else { names.join(", ") };
         return Err(format!(
             "policy.points names {} and the rules read the fields of {}; a manifest names exactly the points its rules read, so the policy built from the image alone is the one it names",
             spell(&named),
@@ -395,7 +395,7 @@ pub struct ImageFacts {
     pub sha256: String,
     pub declares_zone_reach: bool,
     /// The information points the image's evidence fields name (`implied_information_points`), sorted.
-    pub implied_points: Vec<String>,
+    pub implied_information_points: Vec<String>,
 }
 
 /// `manifest_home.recorded`: the terms of a home that holds its authority key. `DEFAULT` when its attestation names no
@@ -468,13 +468,13 @@ pub fn recorded(home: &Path, authority_raw: &[u8; 32], image: &ImageFacts, attes
             _ => return Err(format!("the recorded manifest's {} is not the file its hash says", reference.path)),
         }
     }
-    terms_of(&manifest, &files, image.declares_zone_reach, &image.implied_points).map_err(|why| format!("the recorded manifest's terms do not read ({why})"))
+    terms_of(&manifest, &files, image.declares_zone_reach, &image.implied_information_points).map_err(|why| format!("the recorded manifest's terms do not read ({why})"))
 }
 
 /// A home that holds no copy of a manifest runs the default terms, unless its image reads an evidence field, which only a
 /// manifest may bind the point of (`recorded`).
 fn without_manifest(image: &ImageFacts) -> Result<Terms, String> {
-    if image.implied_points.is_empty() {
+    if image.implied_information_points.is_empty() {
         return Ok(Terms::default());
     }
     Err("the recorded policy reads an evidence field and the home recorded no manifest that names its point; record it with `prismpath agent init --policy NAME.policy.md`".to_string())

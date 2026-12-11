@@ -37,7 +37,7 @@ pub mod manifest;
 pub mod manifest_text;
 #[cfg(target_os = "linux")]
 pub mod profile;
-pub mod points;
+pub mod information_points;
 pub mod pyerr;
 #[cfg(target_os = "linux")]
 pub mod rewrite;

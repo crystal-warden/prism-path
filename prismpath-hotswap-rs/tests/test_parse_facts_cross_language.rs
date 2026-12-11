@@ -62,7 +62,7 @@ fn probe(python: &str, repo: &str, scratch: &Path, files: &[PathBuf]) -> Value {
 }
 
 #[test]
-fn both_points_read_every_generated_edit_alike() {
+fn both_information_points_read_every_generated_edit_alike() {
     let repo = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
     let Some(python) = common::python_for_cross_language(&repo, "the Python parse information point") else { return };
     let scratch = common::Scratch::new("parse_facts");

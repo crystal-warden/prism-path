@@ -93,6 +93,15 @@ def _broken_images() -> List[Dict[str, Any]]:
     del notool["fields"]["tool"]
     out.append({"name": "no-tool-field", "base": "strict", "rules": notool["rules"], "fields_added": {}, "fields_removed": ["tool"],
                 "sha256": hashlib.sha256(canon2.dumps(notool)).hexdigest()})
+    # an image that reads the evidence of the parse information point: the sandbox profile is compiled from the image alone, with
+    # no information point built, so the evidence is outside the domain and the image does not load, as it does not for the hook
+    parse = _starter_doc("default")
+    parse["fields"]["edit_kind"] = "category"
+    parse["fields"]["behaviour_preserving"] = "bool"
+    parse["rules"] = [{"target": "escalate_127", "when": ["and", ["cmp", "tool", "==", ["str", "write_file"]], ["cmp", "edit_kind", "==", ["str", "code"]]]}] + parse["rules"]
+    out.append({"name": "reads-parse-evidence", "base": "default", "rules": parse["rules"],
+                "fields_added": {"edit_kind": parse["fields"]["edit_kind"], "behaviour_preserving": "bool"}, "fields_removed": [],
+                "sha256": hashlib.sha256(canon2.dumps(parse)).hexdigest()})
     wide = _starter_doc("strict")
     wide["fields"]["budget"] = "int min=0 max=1000"
     wide["rules"] = [{"target": "allow", "when": ["cmp", "budget", "==", ["num", 5]]}] + wide["rules"]

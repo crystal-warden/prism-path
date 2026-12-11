@@ -53,9 +53,9 @@ def parse_rules(starter: str, fields: str, rules: str) -> str:
 
 
 def parse_source(directory: Path, starter: str, *, expires: int, fields: str = EDIT_KIND_FIELD + BEHAVIOUR_FIELD,
-                 rules: str = ALLOW_INERT + ASK_CODE, points: str = "parse") -> Path:
+                 rules: str = ALLOW_INERT + ASK_CODE, information_points: str = "parse") -> Path:
     """A copy of the starter's manifest, rules source and image in `directory`, the rules and image made over with the fields
-    and rules, ending at `expires`, and naming `points`."""
+    and rules, ending at `expires`, and naming `information_points`."""
     base = STARTERS[starter]
     directory.mkdir(parents=True, exist_ok=True)
     text = parse_rules(starter, fields, rules)
@@ -67,8 +67,8 @@ def parse_source(directory: Path, starter: str, *, expires: int, fields: str = E
     manifest = re.sub(r"policy\.image_sha256: [0-9a-f]{64}", "policy.image_sha256: " + hashlib.sha256(image).hexdigest(), manifest)
     manifest = re.sub(r"policy\.valid_days: \d+", f"policy.expires: {expires}", manifest)
     manifest = re.sub(r"policy\.seq: \d+", "policy.seq: 1", manifest)
-    if points:
-        manifest = manifest.replace("policy.widens: yes\n", f"policy.widens: yes\npolicy.points: {points}\n", 1)
+    if information_points:
+        manifest = manifest.replace("policy.widens: yes\n", f"policy.widens: yes\npolicy.points: {information_points}\n", 1)
     path = directory / f"{base}.policy.md"
     path.write_text(manifest, encoding="utf-8")
     return path
