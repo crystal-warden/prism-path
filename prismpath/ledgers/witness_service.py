@@ -346,11 +346,12 @@ def _pinned(home: Path) -> Optional[bytes]:
     return pin.read_bytes() if pin.is_file() else None
 
 
-def report_for_run(run_dir: Path, name: str, keys: Path, witness_pin: Optional[bytes] = None,
+def report_for_run(run_dir: Path, name: str, keys: Optional[Path], witness_pin: Optional[bytes] = None,
                    ask_witness: Optional[str] = None) -> Dict[str, Any]:
     """The outside witness's standing for this run, and `ok`, whether it lets the run verify.
 
     The pin is the reader's own witness key when one is given, else the home's (`witness.pub`, the raw public key).
+    A reader with no keys directory passes None and holds only the pin it was given.
     With none, and no witness named (`witness.url`), the result says not pinned and is ok. A witness named with no
     key pinned is not ok. With a pin, `witness.verify_run` reads the cosigned roots file beside the roots: a
     cosignature of an earlier root of this run counts only when that root is the Merkle root of the first that
@@ -359,10 +360,10 @@ def report_for_run(run_dir: Path, name: str, keys: Path, witness_pin: Optional[b
     cuts receipts can delete that file too. `ask_witness` also asks the witness for the last root it cosigned for
     this run, and a record shorter than that root or not extending it is not ok and says which."""
     public = witness_pin
-    if public is None and (keys / PIN).is_file():
+    if public is None and keys is not None and (keys / PIN).is_file():
         public = (keys / PIN).read_bytes()
     if public is None:
-        if (keys / URL).is_file() or ask_witness:
+        if (keys is not None and (keys / URL).is_file()) or ask_witness:
             return {"status": witness.INVALID, "ok": False, "findings": [],
                     "cause": "a witness is named but no witness key is pinned (witness.pub), so nothing it "
                              "cosigned can be checked"}

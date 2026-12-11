@@ -284,6 +284,7 @@ prismpath/distribution/controller.py
 prismpath/distribution/controller_install.py
 prismpath/distribution/devbuild.py
 prismpath/distribution/envelope.py
+prismpath/distribution/export_parser.py
 prismpath/exports/__init__.py
 prismpath/exports/records.py
 prismpath/distribution/floor.py
@@ -297,13 +298,13 @@ prismpath/distribution/floor_purpose.py
 prismpath/distribution/floor_vocabulary.py
 prismpath/distribution/frames.py
 prismpath/exports/gemara.py
+prismpath/exports/gemara_ask_witness.py
 prismpath/exports/gemara_audit.py
 prismpath/exports/gemara_sources.py
 prismpath/exports/gemara_journal_binding.py
 prismpath/exports/gemara_holding_enforcement_points.py
 prismpath/exports/gemara_journal_marks.py
 prismpath/exports/gemara_refused_reported.py
-prismpath/exports/gemara_witness.py
 prismpath/exports/gemara_floor_answers.py
 prismpath/exports/gemara_statements.py
 prismpath/exports/gemara_information_points.py
@@ -468,6 +469,7 @@ prismpath/ledgers/run_seal_files.py
 prismpath/ledgers/run_store.py
 prismpath/ledgers/signer_daemon.py
 prismpath/ledgers/witness.py
+prismpath/ledgers/witness_reader.py
 prismpath/ledgers/witness_service.py
 prismpath/lsp.py
 prismpath/mission_control/__init__.py
@@ -1096,6 +1098,7 @@ prismpath/tests/test_trail.py
 prismpath/tests/test_wait_event.py
 prismpath/tests/test_run_record_sound.py
 prismpath/tests/test_witness.py
+prismpath/tests/test_witness_everywhere.py
 prismpath/tests/test_witness_service.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_contracts.py
