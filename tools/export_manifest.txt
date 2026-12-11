@@ -402,6 +402,7 @@ prismpath/gateway/proxy.py
 prismpath/reading/http_request.py
 prismpath/gateway/secret_store.py
 prismpath/gateway/target.py
+prismpath/gateway/upstream_socket.py
 prismpath/hotswap/__init__.py
 prismpath/hotswap/crypto_agility.py
 prismpath/hotswap/crypto_host.py
