@@ -151,6 +151,7 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/locked_flows": {
         "py": [pytest("prismpath/tests/test_causes_rs.py")],
         "rs": [("bin", "prismpath-rs/src/bin/conformance.rs"),
+               cargo("prismpath-rs", "test_locked_flows", "prismpath-rs/tests/test_locked_flows.rs"),
                cargo("prismpath-rs", "test_engine_cross_language", "prismpath-rs/tests/test_engine_cross_language.rs")],
         "js": [("node", "run_p1_conformance.mjs", "prismpath/portable/run_p1_conformance.mjs")],
         "go": [NONE_GO], "hw": [NONE_HW]},
