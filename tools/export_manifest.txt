@@ -182,6 +182,7 @@ prismpath-hotswap-rs/tests/sandbox/behaviour.rs
 prismpath-hotswap-rs/tests/sandbox/corpus.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
 prismpath-hotswap-rs/tests/test_core_image.rs
+prismpath-hotswap-rs/tests/test_install_format_cross_language.rs
 prismpath-hotswap-rs/tests/test_policy_core_check.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
 prismpath-hotswap-rs/tests/test_distribution_cross_language.rs
@@ -1278,6 +1279,7 @@ prismpath/tests/test_mission_control_operating.py
 prismpath/tests/test_mission_control_page_verify.py
 prismpath/tests/test_mission_control_secret_reads.py
 prismpath/tests/test_mission_control_session.py
+prismpath/tests/test_mixed_deciders.py
 prismpath/tests/test_model_check.py
 prismpath/tests/test_negative_literals.py
 prismpath/tests/test_net_from_policy.py
