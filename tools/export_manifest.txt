@@ -1247,6 +1247,7 @@ prismpath/tests/test_run_record_sound.py
 prismpath/tests/test_witness.py
 prismpath/tests/test_witness_everywhere.py
 prismpath/tests/test_witness_service.py
+prismpath/tests/test_witness_run_name.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_contracts.py
 prismpath/tests/test_zone_files_held.py

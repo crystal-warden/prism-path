@@ -1794,7 +1794,7 @@
     "witness_key_id": "c5b940ed3f65c391965de8295fc5d25f474fa57b48d36eb10ad363b8539c1b79",
     "witness_public_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c"
    },
-   "expect": null,
+   "expect": "bad_cosignature",
    "name": "a run name with a line feed after it"
   },
   {
