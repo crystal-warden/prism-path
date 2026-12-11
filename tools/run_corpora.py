@@ -159,6 +159,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [pytest("prismpath/tests/test_core_image_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_core_image", "prismpath-hotswap-rs/tests/test_core_image.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/widening_compare": {
+        "py": [pytest("prismpath/tests/test_widening_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_widening_compare", "prismpath-hotswap-rs/tests/test_widening_compare.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/merkle_consistency": {
         "py": [pytest("prismpath/tests/test_merkle_consistency.py")],
         "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs"),

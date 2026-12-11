@@ -1289,3 +1289,10 @@ prismpath/tests/test_agent_hook_deadline.py
 prismpath-preflight/tests/fixtures/telemetry_tools.json
 prismpath/tests/test_reading_rs.py
 prismpath/tests/test_verify_proofs_corpus.py
+prismpath-hotswap-rs/src/dist/widen.rs
+prismpath-hotswap-rs/src/dist/artifact_checks.rs
+prismpath-hotswap-rs/tests/fixtures/widening_compare.json
+prismpath-hotswap-rs/tests/test_widening_compare.rs
+prismpath/portable/conformance/widening_compare.json
+prismpath/portable/gen_widening_fixtures.py
+prismpath/tests/test_widening_corpus.py

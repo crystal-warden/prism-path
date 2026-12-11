@@ -176,45 +176,7 @@ pub enum Comparison {
 // compare with these (W1) and a kind that cannot compares what its row's `compares` names (W2). Whether a release
 // is larger is never an adapter's.
 
-/// W1 for one artifact. `policy.ppt` and `gateway.routes` have no order, so any change is larger (section 9.4).
-/// `policy.spiral`, `sandbox.profile` and `net.edge` follow the policy of their release and are held to it
-/// elsewhere (C2, `dist:derived-mismatch`), so they are not larger. Any other artifact compares only as unchanged
-/// bytes here, so a change of one cannot be decided, which counts as larger.
-pub fn compare_artifact(artifact: ArtifactKind, active: Option<&[u8]>, staged: Option<&[u8]>) -> Comparison {
-    if matches!(artifact, ArtifactKind::PolicySpiral | ArtifactKind::SandboxProfile | ArtifactKind::NetEdge) {
-        return Comparison::NotLarger;
-    }
-    let (Some(active), Some(staged)) = (active, staged) else {
-        return if staged.is_some() { Comparison::Larger } else { Comparison::NotLarger };
-    };
-    match (active == staged, artifact) {
-        (true, _) => Comparison::NotLarger,
-        (false, ArtifactKind::PolicyPpt | ArtifactKind::GatewayRoutes) => Comparison::Larger,
-        (false, _) => Comparison::CannotDecide,
-    }
-}
-
-/// W1 for a whole release, trust kinds left out. None for `active` is no policy, and any release is larger than
-/// that. Larger when one artifact is, and not decided when one is not and none is larger.
-pub fn compare_release(active: Option<&BTreeMap<ArtifactKind, Vec<u8>>>, staged: &BTreeMap<ArtifactKind, Vec<u8>>) -> Comparison {
-    let Some(active) = active else { return Comparison::Larger };
-    let run = |bodies: &BTreeMap<ArtifactKind, Vec<u8>>| -> BTreeMap<ArtifactKind, Vec<u8>> {
-        bodies.iter().filter(|(artifact, _)| !artifact.is_trust()).map(|(artifact, body)| (*artifact, body.clone())).collect()
-    };
-    let (active, staged) = (run(active), run(staged));
-    if active == staged {
-        return Comparison::NotLarger;
-    }
-    let mut answer = Comparison::NotLarger;
-    for (artifact, body) in &staged {
-        match compare_artifact(*artifact, active.get(artifact).map(Vec::as_slice), Some(body)) {
-            Comparison::Larger => return Comparison::Larger,
-            Comparison::CannotDecide => answer = Comparison::CannotDecide,
-            Comparison::NotLarger => {}
-        }
-    }
-    answer
-}
+pub use super::widen::{compare_artifact, compare_artifact_in, compare_release};
 
 /// W4: a widening statement covers a PEP when its `from` is empty or holds the PEP's active policy hash.
 pub fn covers(statement: Option<&[u8]>, active_policy: Option<&Hex64>) -> bool {
