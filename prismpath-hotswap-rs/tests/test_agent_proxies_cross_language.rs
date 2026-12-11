@@ -64,22 +64,27 @@ fn driver_path() -> String {
 }
 
 fn example_binary() -> String {
-    // A whole `cargo test` builds the example beside the test binary, and one run with `--test` filters does not, so a
-    // missing example is built here with the cargo that runs this test.
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    path.pop();
-    let binary = path.join("examples").join("agent_proxies");
-    if !binary.exists() {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let built = Command::new(cargo)
-            .args(["build", "-q", "-p", "prismpath-hotswap-rs", "--example", "agent_proxies"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .status()
-            .expect("run cargo to build the agent_proxies example");
-        assert!(built.success(), "cargo build --example agent_proxies failed");
-    }
-    binary.to_string_lossy().into_owned()
+    static BUILT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_example).clone()
+}
+
+fn build_example() -> String {
+    // Cargo says where it put the example. Where the test binary runs from is no guide: a newer cargo keeps it under
+    // target/<profile>/build/<package>/<hash>/out, an older one under target/<profile>/deps.
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let output = Command::new(cargo)
+        .args(["build", "-q", "-p", "prismpath-hotswap-rs", "--example", "agent_proxies", "--message-format=json"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stderr(Stdio::inherit())
+        .output()
+        .expect("run cargo to build the agent_proxies example");
+    assert!(output.status.success(), "cargo build --example agent_proxies failed");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact" && message["target"]["name"] == "agent_proxies")
+        .find_map(|message| message["executable"].as_str().map(str::to_string))
+        .expect("cargo named the agent_proxies executable")
 }
 
 fn sides() -> Option<(Side, Side, String)> {
