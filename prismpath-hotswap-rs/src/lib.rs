@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub mod audit_log;
+pub mod core_image;
 pub mod dist;
 pub mod flow_authority;
 pub mod governor;

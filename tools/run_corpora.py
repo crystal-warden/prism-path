@@ -154,6 +154,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
                cargo("prismpath-rs", "test_engine_cross_language", "prismpath-rs/tests/test_engine_cross_language.rs")],
         "js": [("node", "run_p1_conformance.mjs", "prismpath/portable/run_p1_conformance.mjs")],
         "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/core_image": {
+        "py": [pytest("prismpath/tests/test_core_image_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_core_image", "prismpath-hotswap-rs/tests/test_core_image.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/merkle_consistency": {
         "py": [pytest("prismpath/tests/test_merkle_consistency.py")],
         "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs")],
