@@ -53,16 +53,15 @@ from __future__ import annotations
 
 import os
 import time as _time
-from collections import deque
 from dataclasses import replace
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Optional, Tuple
 
-from prismpath.distribution import devbuild, heartbeat, install, kinds, reconcile, state_record, statement as statements
+from prismpath.distribution import devbuild, heartbeat, install, kinds, reconcile, state_record
 from prismpath.distribution import envelope as env
 from prismpath.distribution import floor as floors  # the floor module stays reachable as `pep.floors`
 from prismpath.distribution.kinds import Refused
-from prismpath.distribution.trust import TrustStore, read_anchor
-from prismpath.distribution.verify import SKEW, Floor, InstallView, PepView, Staged
+from prismpath.distribution.trust import TrustStore
+from prismpath.distribution.verify import InstallView, PepView, Staged
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.onion.dir_store import DirStore
 from prismpath.ports.store import StateStore
@@ -102,6 +101,11 @@ from prismpath.distribution.pep_release import (
     Release,
     change_subject_of,
 )
+from prismpath.distribution.pep_fresh import FreshStatements
+from prismpath.distribution.pep_load import load_state
+from prismpath.distribution.pep_receipts import DecisionReceipts, FloorUnable
+from prismpath.distribution.pep_state import (
+    Freshness, InstallHealth, Reconciliation, Releases, Reporting, Standing, Through, current_time)
 from prismpath.distribution.pep_staging import StagingMixin
 from prismpath.distribution.pep_commit import CommitMixin
 from prismpath.distribution.pep_decision import DecisionMixin
@@ -115,6 +119,41 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
     target kind allows `hold`, and it is fixed for the life of the object (X10). `starts` False opens the PEP to read
     or to act on its state from a command and not as the PEP starting, so it finishes no cut write and forgets no set
     of a record of another domain (CL4)."""
+
+    # The PEP's public attributes, each a field of the state group that owns it (`pep_state`)
+    provisioned = Through("standing")
+    locked = Through("standing")
+    stream = Through("standing")
+    trust = Through("standing")
+    floor = Through("standing")
+    counter = Through("standing")
+    held = Through("standing")
+    active = Through("releases")
+    previous = Through("releases")
+    staged = Through("releases")
+    pending = Through("releases")
+    due = Through("releases")
+    epoch = Through("freshness")
+    fresh = Through("freshness")
+    kept = Through("freshness")
+    time_taken = Through("freshness")
+    reconciling = Through("reconciliation")
+    retry_runtime = Through("reconciliation")
+    reconcile_since = Through("reconciliation")
+    reconcile_timed_out = Through("reconciliation")
+    reconcile_errors = Through("reconciliation")
+    contained = Through("reconciliation")
+    heartbeat_interval = Through("reporting")
+    printed = Through("reporting")
+    outbox = Through("reporting")
+    recent = Through("reporting")
+    bad_readings = Through("reporting")
+    receipts = Through("reporting")
+    operator_receipts = Through("reporting")
+    floor_unable_sent = Through("reporting")
+    floor_unable_flag = Through("reporting")
+    exposed = Through("health")
+    lost = Through("health")
 
     def __init__(self, state_dir: str, adapter, instance_key, clock: Callable[[], int], *,
                  expiry_response: str = REFUSE, has_clock: bool = True,
@@ -136,35 +175,33 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         self.audit = AuditLog(os.path.join(self.dir, "audit.log"), instance_key=instance_key, sign_appends=True)
         # IS10: the install part, its second copy on `install_copy`, a second medium where the deployment gives one
         self.installed = install.Installed(self.dir, install_copy, reads_meta=target.reads_meta, signer=instance_key)
-        # SI6: a store others can write, or another user owns, cannot be believed until a provisioning
-        self.exposed = install.exposed([self.dir, *[one for one in (getattr(self.store, "blobs", None),)
-                                                    if isinstance(one, str)], self.installed.dir, self.installed.copy,
-                                        os.path.join(self.installed.dir, "blobs"),
-                                        os.path.join(self.installed.copy, "blobs")])
-        self.printed: Optional[dict] = None                          # P2 step 4: what the PEP printed
-        self.epoch = 0                                               # H15: in memory only, 0 at every start
-        self.time_taken = False                                      # H16: a clockless PEP takes time once a start
-        self.reconciling: Optional[dict] = None                      # section 9.5, while the runtime may differ
-        self.retry_runtime = False                                   # C10: a renewal's failed runtime step
-        self.held = False
         self.monotonic = monotonic
-        self.due: Optional[Tuple[str, int, str, float]] = None      # B8: a commit with a delay, and when it falls
-        self.outbox: list = []
-        self.recent: deque = deque(maxlen=heartbeat.MAX_FRAMES)    # H5: the readings decided since the last record
-        self.bad_readings = 0                                        # readings the Facet codec refused, not carried
-        self.receipts = 0                                            # RC1: the receipts written since start
-        self.operator_receipts: list = []                            # OP3: the receipts of the answers applied
-        self.heartbeat_interval = max(1, int(heartbeat_interval))
-        self.floor_unable_sent: Dict[str, int] = {}
-        self.floor_unable_flag = False
-        self._load()
+        # The state groups, each filled by the start's read or by the transitions that own it (`pep_state`)
+        self.standing, self.releases, self.freshness = Standing(), Releases(), Freshness()
+        self.reconciliation, self.health = Reconciliation(), InstallHealth()
+        self.reporting = Reporting(heartbeat_interval=max(1, int(heartbeat_interval)))
+        # SI6: a store others can write, or another user owns, cannot be believed until a provisioning
+        self.health.exposed = install.exposed([self.dir, *[one for one in (getattr(self.store, "blobs", None),)
+                                                           if isinstance(one, str)], self.installed.dir,
+                                               self.installed.copy, os.path.join(self.installed.dir, "blobs"),
+                                               os.path.join(self.installed.copy, "blobs")])
+        self.receipt_writer = DecisionReceipts(self.installed, adapter.kind, self.releases, self.reporting,
+                                               time=self.time)
+        self.floor_unable = FloorUnable(self.installed, self.audit, adapter.kind, self.reporting, time=self.time,
+                                        send_record=self._record)
+        self.fresh_statements = FreshStatements(self.standing, self.freshness, self.store, time=self.time,
+                                                reported_floor=self.reported_floor, has_clock=has_clock)
+        load_state(store=self.store, directory=self.dir, installed=self.installed, adapter=adapter, audit=self.audit,
+                   clock=clock, reads_meta=target.reads_meta, standing=self.standing, releases=self.releases,
+                   freshness=self.freshness, reconciliation=self.reconciliation, health=self.health,
+                   fresh_statements=self.fresh_statements)
         self._check_setting()
-        if self.exposed:                                             # SI6: locked, and the install record lost
-            self.locked = True
+        if self.health.exposed:                                      # SI6: locked, and the install record lost
+            self.standing.locked = True
             self.installed.lose_all()
-            self.lost = []
-        self._check_separation(self.trust)
-        if starts and not self.exposed:
+            self.health.lost = []
+        self._check_separation(self.standing.trust)
+        if starts and not self.health.exposed:
             # SI4, CL4: a start the checks above did not refuse, over a store it can believe, finishes the write of
             # the record a cut ended after its first copy, then forgets on disk the sets a record of another domain
             # held, so no later start reads them again. Only the PEP starting does this, never a command that reads
@@ -172,104 +209,34 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             self.installed.settle_copies()
             self.installed.forget_domain()
         self._recover()
-        for kind in self.lost:                                       # IS10: a set no copy of which reads
+        for kind in self.health.lost:                                       # IS10: a set no copy of which reads
             self._refuse(install.INSTALL_LOST, subject=kind)
         if self.installed.record_lost:
             self._refuse(install.INSTALL_LOST)
-        elif self.installed.ceiling_lost and install.CEILING not in self.lost:
+        elif self.installed.ceiling_lost and install.CEILING not in self.health.lost:
             self._refuse(install.INSTALL_LOST, subject=install.CEILING)   # SI7, case 322: a ceiling lost by its mark
-        if self.installed.floor_lost and install.FLOOR not in self.lost:
+        if self.installed.floor_lost and install.FLOOR not in self.health.lost:
             self._refuse(install.INSTALL_LOST, subject=install.FLOOR)     # SI7, IS10: a floor lost by its sequence
         for kind in sorted(self.installed.owed):                    # SI8: a set in force whose event is owed
             self._report_owed(kind)
 
     # ------------------------------------------------------------------ the durable state
-    def _load(self) -> None:
-        self.locked = False
-        self.stream: Optional[str] = None
-        self.trust = TrustStore(readable=False)
-        self.floor = Floor()
-        self.counter = 0
-        self.active: Optional[Release] = None
-        self.previous: Optional[Release] = None
-        self.staged: Optional[Release] = None
-        self.pending: Optional[dict] = None
-        self.reconcile_since: Optional[int] = None
-        self.reconcile_timed_out = False
-        self.reconcile_errors: list = []
-        self.contained = False
-        self.fresh, self.kept = 0, None
-        self.provisioned = self.store.exists("anchor.json")
-        self.lost = []
-        if not self.provisioned:
-            # P1: nothing to believe yet but a witness on the second medium, whose floors and marks a provisioning
-            # keeps (SI3 item 4, SI5)
-            self.installed.read_witness()
-            self.installed.ceiling_lost = self.installed.witness is not None and self.installed.marks["ceiling"]
-            return
-        self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
-        if self.installed.hold_domain(install.domain_sha256(self.adapter)):
-            self.lost = []                                           # P4, CL4: a record of another domain holds no set
-        self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
-        try:                                                         # H3: the counter is kept apart from the floor
-            counter = self.store.read("counter.json", COUNTER_RECORD_FORMAT)["counter"]
-            if not kinds.is_int(counter, 0, 2 ** 64 - 1):
-                raise Refused(kinds.BAD_FORMAT, "counter.json")
-            self.counter = counter
-        except (Refused, KeyError, TypeError):
-            # A counter that cannot be read must still never repeat: the PEP locks, and its records count on
-            # from its time in microseconds, above any counter it can have sent one record at a time.
-            self.counter, self.locked = self.time() * 1_000_000, True
-        try:
-            anchor = read_anchor(stored_anchor_bytes(self.store, "anchor.json"))
-            self.stream, self.fresh = anchor.stream, anchor.fresh
-            floor = self.store.read("floor.json", FLOOR_RECORD_FORMAT)
-            if floor["stream"] != self.stream or not kinds.is_int(floor["seq"], 0, kinds.MAX_SEQ):
-                raise Refused(kinds.BAD_FORMAT, "floor.json")
-            self.floor = Floor(floor["seq"], frozenset(floor["ids"]))
-        except (OSError, Refused, KeyError, TypeError):
-            self.locked = True                                       # Q5
-        if self.locked:
-            return
-        if self.store.exists("active.json"):
-            try:
-                doc = self.store.read("active.json", ACTIVE_RECORD_FORMAT)
-                self.active = self._release(doc["release"])
-                self.previous = self._release(doc["previous"])
-            except (Refused, KeyError, TypeError) as refused:
-                self.active = self.previous = None
-                self.audit.append("distribution", "active_unreadable", {"reason": str(refused), "result": "not_restored"})
-        if self.store.exists("staged.json"):
-            try:
-                self.staged = self._release(self.store.read("staged.json", STAGED_RELEASE_FORMAT)["release"])
-            except (Refused, KeyError, TypeError):
-                self.staged = None
-        if self.store.exists("pending.json"):
-            try:
-                self.pending = self.store.read("pending.json", PENDING_RECORD_FORMAT)
-            except Refused:
-                self.pending = {"op": "unknown", "release": None}
-        self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors, self.contained = (
-            reconcile.load_state(self.store))
-        self.contained = reconcile.finish_leaving_contained(self.store, self.contained, self.active is not None)
-        self.kept = self._read_fresh()
-
     def _check_setting(self) -> None:
         """X10: the expiry response is fixed at provisioning. A start with another one is refused, and one that
         cannot be read locks the PEP."""
-        if not self.provisioned:
+        if not self.standing.provisioned:
             return
         try:
             provisioned = self.store.read("setting.json", SETTING_RECORD_FORMAT)["expiry"]
         except (Refused, KeyError):
-            self.locked = True
+            self.standing.locked = True
             return
         if provisioned != self.expiry_response:
             raise PepRefused(f"this PEP was provisioned to {provisioned} at expiry, not to {self.expiry_response} (X10)")
 
     def _release(self, doc: Optional[dict]) -> Optional[Release]:
         """A release document read back with every blob it names (`read_release`)."""
-        return read_release(self.store, self.trust, self.target.reads_meta, doc)
+        return read_release(self.store, self.standing.trust, self.target.reads_meta, doc)
 
     def _check_separation(self, trust: TrustStore) -> None:
         """K2, K4: the instance key is never a key the store holds in any role, and the home holds no private half
@@ -314,15 +281,15 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         works, and the intent record with it (C12). A held release that fell while the PEP was down is never
         installed (C10). A start whose runtime step fails still starts, `reconciling` (C6)."""
         owed: Tuple[str, Optional[str]] = ("beat", None)
-        running = self.active                     # C7: with no intent record the held release may still run
+        running = self.releases.active                     # C7: with no intent record the held release may still run
         withdrawn = False
-        if self.pending is not None:              # a locked PEP read no intent record: provisioning removes it
-            intent, self.pending = self.pending, None
+        if self.releases.pending is not None:              # a locked PEP read no intent record: provisioning removes it
+            intent, self.releases.pending = self.releases.pending, None
             op, target = intent.get("op"), intent.get("release")
             if op in ("commit", "rollback"):
-                flipped = self.active is not None and target is not None and self.active.document() == target
+                flipped = self.releases.active is not None and target is not None and self.releases.active.document() == target
             else:
-                flipped = op == "lapse" and self.active is None and target is None
+                flipped = op == "lapse" and self.releases.active is None and target is None
             if flipped:
                 owed = ({"commit": "committed", "rollback": "rolled-back"}.get(op, self._lapse_event()),
                         (intent.get("cause") or POLICY_LAPSED) if op == "lapse" else None)
@@ -331,25 +298,25 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             else:
                 self.audit.append("distribution", "commit_incomplete", {"op": op, "result": "incomplete"})
                 self.store.remove("pending.json")
-        if (self.staged is not None and self.active is not None and self.staged.stream == self.active.stream
-                and self.staged.seq <= self.active.seq):
+        if (self.releases.staged is not None and self.releases.active is not None and self.releases.staged.stream == self.releases.active.stream
+                and self.releases.staged.seq <= self.releases.active.seq):
             self._drop_staged()                   # a flip that died before its clean up: the staged release is done
         self._drop_fallen_staged()
         if owed[0] == "beat":
-            before = self.active
+            before = self.releases.active
             self._check_ground()
-            if before is not None and self.active is None or self.reconciling is not None:
+            if before is not None and self.releases.active is None or self.reconciliation.reconciling is not None:
                 return                            # a lapse made its own runtime step
         else:
-            self.reconciling = self._state(owed, running, withdrawn)
+            self.reconciliation.reconciling = self._state(owed, running, withdrawn)
             self._run_tests(never_ran=False)      # C10: the tests come before the step, as in every try
-            state, self.reconciling = self.reconciling, None
+            state, self.reconciliation.reconciling = self.reconciliation.reconciling, None
             owed, running, withdrawn = (state["owed"], state["cause"]), state["running"], state["withdrawn"]
         # C14: a start is a try (C9), and a try past the saved deadline is the timeout. Testing only the flag a
         # timeout sets would let a PEP that died reconciling and starts after its deadline leave the state by a
         # runtime step that now works, which moves the deadline to never.
-        if not self.locked and self._deadline_reached():
-            self.reconciling = self._state((self._lapse_event(), RECONCILE_TIMEOUT), running, withdrawn)
+        if not self.standing.locked and self._deadline_reached():
+            self.reconciliation.reconciling = self._state((self._lapse_event(), RECONCILE_TIMEOUT), running, withdrawn)
             self._handle_reconcile_timeout()
             return
         try:
@@ -361,7 +328,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         if owed[0] != "beat":
             self._settle(owed)
         elif self.fallback_decides():               # FB3: a start with nothing committed goes to its fallback policy
-            start_cause = FLOOR_LOST if self.locked else (RECONCILE_TIMEOUT if self.contained else "dist:fallback")
+            start_cause = FLOOR_LOST if self.standing.locked else (RECONCILE_TIMEOUT if self.reconciliation.contained else "dist:fallback")
             self._record("fallback", start_cause)
 
     def _running_of(self, doc: Optional[dict]) -> Optional[Release]:
@@ -386,7 +353,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         locked (X3, C13, FB1). Raises whatever the runtime raised."""
         refusal = self.own_refusal()
         if refusal is None:
-            self.adapter.activate(self.active)
+            self.adapter.activate(self.releases.active)
         else:
             self._withdraw(cause or refusal)
 
@@ -406,7 +373,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
     def _fallback_may_decide(self) -> bool:
         """FB6, IS3: the PEP holds a fallback policy that may decide once no release does: its record reads, no hold is
         on and it holds its ceiling or knows the one it held is lost."""
-        return (self.installed.fallback is not None and not self.installed.record_lost and not self.held
+        return (self.installed.fallback is not None and not self.installed.record_lost and not self.standing.held
                 and self._ceiling_bound())
 
     def fallback_decides(self) -> bool:
@@ -414,38 +381,38 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         reconciling once the runtime is withdrawn, and never under a hold (FB6)."""
         if not self._fallback_may_decide():
             return False                                              # IS3: no fallback policy decides unbounded
-        if self.reconciling is not None:
-            return bool(self.reconciling["withdrawn"])
+        if self.reconciliation.reconciling is not None:
+            return bool(self.reconciliation.reconciling["withdrawn"])
         return self.own_refusal() is not None
 
     def fallback_reported(self) -> bool:
         """H1: the fallback bit of a state record. A contained PEP whose runtime reset attached the floor alone (C15,
         `xdp`) does not report the fallback policy, because the runtime does not run it."""
-        if self.contained and not self.adapter.reset_runs_fallback:
+        if self.reconciliation.contained and not self.adapter.reset_runs_fallback:
             return False
         return self.fallback_decides()
 
     # ------------------------------------------------------------------ what the PEP is
     def state(self) -> str:
-        if self.locked:
+        if self.standing.locked:
             return "locked"
-        if self.reconciling is not None:
+        if self.reconciliation.reconciling is not None:
             return "reconciling"
-        if self.contained:
+        if self.reconciliation.contained:
             return "contained"
-        return "active" if self.active is not None and self.trust.readable else "no-policy"
+        return "active" if self.releases.active is not None and self.standing.trust.readable else "no-policy"
 
     def refusal(self) -> Optional[str]:
         """X3, C8: None while a release decides, else the cause every decision is refused with."""
-        if not self.locked and self.reconciling is not None:
+        if not self.standing.locked and self.reconciliation.reconciling is not None:
             return RECONCILING
         return self.own_refusal()
 
     def own_refusal(self) -> Optional[str]:
         """The refusal of what the PEP holds, whatever its runtime runs: what the runtime step makes it do."""
-        if self.locked:
+        if self.standing.locked:
             return FLOOR_LOST
-        return None if self.active is not None and self.trust.readable else POLICY_LAPSED
+        return None if self.releases.active is not None and self.standing.trust.readable else POLICY_LAPSED
 
     def reconcile_deadline(self) -> Tuple[int, bool]:
         """Return the reconcile deadline in seconds and whether it was defaulted because the floor omitted it."""
@@ -460,7 +427,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
     def install_status(self) -> dict:
         """SI7: what the install part holds and whether it froze the PEP, for status."""
         installed = self.installed
-        lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set())
+        lost = sorted(set(self.health.lost) | ({install.CEILING} if installed.ceiling_lost else set())
                       | ({install.FLOOR} if installed.floor_lost else set()))
         record = installed.record
         deadline, defaulted = self.reconcile_deadline()
@@ -468,23 +435,23 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 "bounds_missing": self._bounds_refusal() == install.BOUNDS_MISSING,     # IS3: bounds never held
                 "record_lost": installed.record_lost,
                 "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
-                "exposed": list(self.exposed),
+                "exposed": list(self.health.exposed),
                 "reconcile": deadline, "reconcile_defaulted": defaulted,
                 "install_id": record.install_id().hex() if record is not None and not installed.record_lost else None}
 
     def running(self) -> Optional[Release]:
         """C10: the release the runtime may still run while the withdrawal has not worked, else None."""
-        state = self.reconciling
+        state = self.reconciliation.reconciling
         return None if state is None or state["withdrawn"] else state["running"]
 
     def time(self) -> int:
         """T1: the larger of the clock and the time floor."""
-        return max(int(self.clock()), self.trust.time_floor if self.trust.readable else 0)
+        return current_time(self.clock, self.standing.trust)
 
     def view(self, message: bool = True) -> PepView:
-        staged = self.staged
-        return PepView(kind=self.adapter.kind, stream=self.stream, floor=self.floor,
-                       active=self.active.policy_sha256 if self.active else None,
+        staged = self.releases.staged
+        return PepView(kind=self.adapter.kind, stream=self.standing.stream, floor=self.standing.floor,
+                       active=self.releases.active.policy_sha256 if self.releases.active else None,
                        staged=None if staged is None else Staged(staged.stream, staged.seq, staged.policy_sha256,
                                                                  staged.release, staged.replaces, staged.widens),
                        qualification=self.adapter.qualification, body_bound=self.adapter.body_bound,
@@ -503,7 +470,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
     def drain(self) -> list:
         """Every state record made since the last drain, oldest first: what the PEP sends (H4). A transition
         found on the way into a call, such as a lapse, is in it before the call's own record."""
-        sent, self.outbox = self.outbox, []
+        sent, self.reporting.outbox = self.reporting.outbox, []
         return sent
 
     def _record(self, event: str, cause: Optional[str] = None, subject: Optional[str] = None) -> bytes:
@@ -511,7 +478,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         held release in every state, and a reconciling PEP's record carries the entry of H14. A beat of a frozen PEP
         carries `dist:install-lost` and the lost kind, and one of a locked PEP its lock cause (SI7)."""
         if event == "beat" and cause is None:
-            if self.locked:
+            if self.standing.locked:
                 cause = FLOOR_LOST
             elif self.installed.record_lost:
                 cause, subject = install.INSTALL_LOST, None
@@ -519,39 +486,39 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 cause, subject = install.INSTALL_LOST, install.CEILING
             elif self.installed.floor_lost:
                 cause, subject = install.INSTALL_LOST, install.FLOOR
-            elif self.provisioned and self._bounds_refusal() == install.BOUNDS_MISSING:
+            elif self.standing.provisioned and self._bounds_refusal() == install.BOUNDS_MISSING:
                 cause = install.BOUNDS_MISSING                         # IS3, SI7: bounds never held, so no release
-        self.counter += 1
-        if self.provisioned:
-            self.store.write("counter.json", COUNTER_RECORD_FORMAT, {"counter": self.counter})
-        active, staged = self.active, self.staged
+        self.standing.counter += 1
+        if self.standing.provisioned:
+            self.store.write("counter.json", COUNTER_RECORD_FORMAT, {"counter": self.standing.counter})
+        active, staged = self.releases.active, self.releases.staged
         image = active.bodies.get("policy.core") if active is not None and self.state() == "active" else None
         if image is not None:
             for reading in self.adapter.readings():                   # decided in another process of the home
                 self._keep(image, reading)
         try:
-            body = heartbeat.body(image, self.recent) if image is not None else b""
+            body = heartbeat.body(image, self.reporting.recent) if image is not None else b""
         except (ValueError, KeyError, TypeError, AttributeError):
-            self.bad_readings += len(self.recent)                     # never a ring that stops every record
+            self.reporting.bad_readings += len(self.reporting.recent)                     # never a ring that stops every record
             body = b""
-        self.recent.clear()
+        self.reporting.recent.clear()
         entry = self.reconciling_entry()
         record = state_record.StateRecord(
             event=event, state=self.state(), cause=cause, pep_id=state_record.pep_id(self.instance_key.public_raw),
-            counter=self.counter, time=self.time(), epoch=self.epoch,
-            stream=state_record.stream_prefix(self.stream or ""),
+            counter=self.standing.counter, time=self.time(), epoch=self.freshness.epoch,
+            stream=state_record.stream_prefix(self.standing.stream or ""),
             active_policy=state_record.prefix(active.policy_sha256 if active else None),
             active_release=state_record.prefix(active.release if active else None),
             active_seq=active.seq if active else 0, floor=self.reported_floor(),
             staged_release=state_record.prefix(staged.release if staged else None),
-            staged_seq=staged.seq if staged else 0, trust_seq=self.trust.trust_seq if self.trust.readable else 0,
-            staged=staged is not None, dev_build=devbuild.is_dev_build(), held=self.held,
+            staged_seq=staged.seq if staged else 0, trust_seq=self.standing.trust.trust_seq if self.standing.trust.readable else 0,
+            staged=staged is not None, dev_build=devbuild.is_dev_build(), held=self.standing.held,
             fallback=self.fallback_reported(), body=body,
             extensions=(self.install_entry(event, subject)
                         + (entry.extension() if entry is not None else b"")
                         + self.reconcile_deadline_entry()))
         signed = state_record.build(record, self.instance_key)
-        self.outbox.append(signed)
+        self.reporting.outbox.append(signed)
         return signed
 
     def install_entry(self, event: str, subject: Optional[str]) -> bytes:
@@ -590,11 +557,11 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         running release (C13). The floor field is the set id of the action floor the runtime holds, zeros for none.
         That is the floor the PEP holds and asks, except on a runtime that loads the floor (`xdp`) after a step that
         installs a new floor fails and the withdrawal fails too. The runtime may still hold the floor before (C10)."""
-        state = self.reconciling
+        state = self.reconciliation.reconciling
         if state is None:
             return None
         running = self.running()
-        cause = FLOOR_LOST if self.locked else (state["cause"] or state["running_fell"])
+        cause = FLOOR_LOST if self.standing.locked else (state["cause"] or state["running_fell"])
         return state_record.ReconcilingEntry(
             owed=state["owed"], cause=cause,
             running_policy=state_record.prefix(running.policy_sha256 if running else None),
@@ -619,77 +586,22 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 raise TypeError("a reading is an object")
             heartbeat.facet(image).encode_reading(reading, TIER_BAND)
         except (ValueError, KeyError, TypeError, AttributeError):
-            self.bad_readings += 1
+            self.reporting.bad_readings += 1
             return False
-        self.recent.append(dict(reading))
+        self.reporting.recent.append(dict(reading))
         return True
 
     def reported_floor(self) -> int:
         """H1, R4: the floor V8 holds, the larger of the committed floor and the one a revocation raised."""
-        raised = self.trust.floors.get(self.stream, 0) if self.trust.readable and self.stream else 0
-        return max(self.floor.seq, raised)
+        raised = self.standing.trust.floors.get(self.standing.stream, 0) if self.standing.trust.readable and self.standing.stream else 0
+        return max(self.standing.floor.seq, raised)
 
     # ------------------------------------------------------------------ H9, H15, H16: the controller statement
     def take_statement(self, data: bytes) -> bool:
-        """H9: take the epoch id of a controller statement that reads, names this PEP's stream, verifies under the
-        controller key the trust store holds (not revoked, K6) and carries the key sequence the store holds for it,
-        when that id is above the one held. Any other statement changes nothing and sends no record. Where
-        freshness is on (H16), a statement that passes those checks may also give freshness. Returns whether the
-        epoch id was taken. A statement changes nothing but the epoch id, the kept fresh statement and, once per
-        start on a PEP with no clock, the time floor."""
-        if not self.provisioned or self.locked or not self.trust.readable or not self.stream:
-            return False
-        read = statements.verify(data, self.trust.controller_public())
-        if read is None or read.stream != state_record.stream_prefix(self.stream) or read.key_seq != self.trust.key_seq:
-            return False
-        taken = read.epoch > self.epoch
-        if taken:
-            self.epoch = read.epoch                                   # H9: never lowered
-        if self.fresh:
-            self._freshen(read, bytes(data))
-        return taken
-
-    def _freshen(self, read: "statements.Statement", data: bytes) -> None:
-        """H16: a fresh statement has `fresh` 1, a trust sequence not below the PEP's, a stream seq not below its
-        floor, an `expires` later than the kept one's and at most `fresh` plus SKEW ahead of the PEP's time. A PEP
-        with no clock takes, from the first statement after each start that passes every other check, its
-        `expires` less `fresh` as a raise of its time floor (T1). The latest fresh statement is kept durably,
-        written before it counts, and a newer one is written only when the kept one has used half its life. An
-        `expires` past what a canon/2 document holds exactly gives no freshness and no time, as in Rust and the C core."""
-        if (not read.fresh or read.expires > kinds.MAX_SEQ or read.trust_seq < self.trust.trust_seq
-                or read.stream_seq < self.reported_floor()):
-            return                                                    # past what canon/2 holds: no freshness, no time
-        kept = self.kept
-        if kept is not None and read.expires <= kept["expires"]:
-            return
-        if not self.has_clock and not self.time_taken:
-            floor = read.expires - self.fresh
-            if floor > self.trust.time_floor:
-                self.trust = save_trust(self.store, replace(self.trust, time_floor=floor))
-            self.time_taken = True                                    # once per start, and only once it is written
-        time = self.time()
-        if read.expires - time > self.fresh + SKEW:
-            return
-        if kept is not None and time - kept["at"] < (kept["expires"] - kept["at"]) / 2:
-            return                                                    # the kept one has not used half its life
-        kept = {"statement": data.hex(), "expires": read.expires, "at": time}
-        self.store.write("fresh.json", FRESH_STATEMENT_FORMAT, dict(kept))
-        self.kept = kept                                              # held once it is written
-
-    def _read_fresh(self) -> Optional[dict]:
-        """The kept fresh statement (H16), or None. One that does not read is none, so the PEP lapses at its next
-        statement's lapse rather than on a file it cannot trust; it is checked again under the controller key."""
-        if not self.fresh or not self.store.exists("fresh.json"):
-            return None
-        try:
-            doc = self.store.read("fresh.json", FRESH_STATEMENT_FORMAT)
-            read = statements.verify(bytes.fromhex(doc["statement"]), self.trust.controller_public())
-            if read is None or read.expires != doc["expires"] or not kinds.is_int(doc["at"], 0, 2 ** 64 - 1):
-                return None
-            return {"statement": doc["statement"], "expires": doc["expires"], "at": doc["at"]}
-        except (Refused, KeyError, TypeError, ValueError):
-            return None
+        """H9, H16: take the epoch id and the freshness of a controller statement (`pep_fresh`). Returns whether the
+        epoch id was taken."""
+        return self.fresh_statements.take(data)
 
     def _stale(self) -> bool:
         """H16: freshness is on and the PEP's time passed the kept statement's `expires` plus SKEW."""
-        return bool(self.fresh) and self.kept is not None and self.time() > self.kept["expires"] + SKEW
+        return self.fresh_statements.stale()

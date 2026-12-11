@@ -8,12 +8,8 @@ import os
 from dataclasses import replace
 from typing import Any, Mapping, Callable, Dict, Optional, Tuple
 
-from prismpath import canon
 from prismpath.distribution import install, kinds
 from prismpath.distribution import floor as floors
-from prismpath.distribution.pep_release import (
-    plain_value,
-)
 
 
 class DecisionMixin:
@@ -21,7 +17,7 @@ class DecisionMixin:
 
     def receipt_mark(self) -> Optional[str]:
         """X7: `held` on every receipt written while the PEP holds an expired release, else None."""
-        return "held" if self.held else None
+        return "held" if self.standing.held else None
 
     def decide(self, under_release: Callable[[], Any], reading: Optional[Dict[str, Any]] = None, *,
                request: Optional[Dict[str, Any]] = None) -> dict:
@@ -44,57 +40,27 @@ class DecisionMixin:
         cause = self.refusal()
         if cause is not None:
             if self.fallback_decides():                               # FB1: the runtime runs the fallback set
-                return self._receipted({"decision": under_release(), "cause": None, "mark": None, "basis": "fallback",
+                return self.receipt_writer.receipted({"decision": under_release(), "cause": None, "mark": None, "basis": "fallback",
                                         "policy_sha256": self.installed.fallback.policy_sha256}, request, unable=unable)
-            return self._receipted({"decision": None, "cause": cause, "mark": None}, request, unable=unable)
+            return self.receipt_writer.receipted({"decision": None, "cause": cause, "mark": None}, request, unable=unable)
         decision = under_release()
-        image = self.active.bodies.get("policy.core") if reading is not None else None
+        image = self.releases.active.bodies.get("policy.core") if reading is not None else None
         if image is not None:
             self._keep(image, reading)
         out = {"decision": decision, "cause": None, "mark": self.receipt_mark()}
         if self.installed.record is not None or self.installed.record_lost:
-            out.update(basis="release", policy_sha256=self.active.policy_sha256)
-        return self._receipted(out, request, unable=unable)
+            out.update(basis="release", policy_sha256=self.releases.active.policy_sha256)
+        return self.receipt_writer.receipted(out, request, unable=unable)
 
     def floor_set(self) -> Optional["install.HeldSet"]:
         """The action floor the PEP asks, None when it holds none or its install record is lost (IS10)."""
         return None if self.installed.record_lost else self.installed.held(install.FLOOR)
 
-    def _receipted(self, out: dict, request: Optional[Dict[str, Any]], *, unable: Optional[dict] = None) -> dict:
-        """RC1: a PEP that holds an install record writes the receipt of every decision, with its basis, and a
-        refusal made with no set carries no basis. The release's own outcome is named when the request reads."""
-        if unable is not None:
-            out = {**out, "floor_unable": unable}
-        if self.installed.record is None and not self.installed.record_lost:
-            return out
-        outcome = None
-        if request is not None and out.get("basis") in ("release", "fallback"):
-            decided = self.active if out["basis"] == "release" else self.installed.fallback
-            outcome = floors.ask(self.adapter.kind, decided.bodies, request).document(None)
-        doc = {"basis": out.get("basis"), "cause": out["cause"], "mark": out["mark"],
-               "decided": outcome, "policy_sha256": out.get("policy_sha256"),
-               **self._receipt_place(request)}
-        if unable is not None:
-            doc["floor_unable"] = unable
-        data, digest = floors.receipt(doc)
-        return {**out, "receipt": data, "receipt_sha256": digest}
-
-    def _receipt_place(self, request: Optional[Dict[str, Any]]) -> dict:
-        """What sets one receipt apart from the next: the PEP's time, its count of receipts since start and the hash
-        of the request. The PEP id is not in it, so two PEPs may write the same bytes, which is why an answer names its
-        PEP (OP2)."""
-        self.receipts += 1
-        try:
-            asked = canon.sha256_hex(canon.canon2_bytes(plain_value(request))) if request is not None else None
-        except (TypeError, ValueError):
-            asked = None
-        return {"time": self.time(), "n": self.receipts, "request": asked}
-
     def _would(self, request: Dict[str, Any]) -> Tuple["floors.Answer", Optional[str]]:
         """AF7: what the active release, or the fallback policy when that decides, answers the request, and the policy
         hash of the set it asked. None when no set would have decided."""
         if self.refusal() is None:
-            return floors.ask(self.adapter.kind, self.active.bodies, request), self.active.policy_sha256
+            return floors.ask(self.adapter.kind, self.releases.active.bodies, request), self.releases.active.policy_sha256
         if self.fallback_decides():
             fallback = self.installed.fallback
             return floors.ask(self.adapter.kind, fallback.bodies, request), fallback.policy_sha256
@@ -131,37 +97,6 @@ class DecisionMixin:
             "result": "ceiling-triggered",
         })
 
-    def _record_floor_unable(self, rule: str, reason: str, purpose: Optional[str], *,
-                             emit_record: bool = True, force_record: bool = False) -> dict:
-        """Count an unable action floor rule, write the local audit entry and warning, and send one floor-unable
-        state record per heartbeat interval per rule."""
-        from prismpath.kernel import causes as cause_registry
-        record = self.installed.record
-        if record is not None:
-            updated = replace(record, unable=min(record.unable + 1, 2 ** 32 - 1))
-            try:
-                self.installed.save(updated)
-            except OSError:
-                self.installed.record = updated
-        self.floor_unable_flag = True
-        detail: Dict[str, Any] = {
-            "cause": floors.UNABLE,
-            "code": cause_registry.code(floors.UNABLE),
-            "rule": rule,
-            "reason": reason,
-        }
-        if purpose in floors.PURPOSES:
-            detail["purpose"] = purpose
-        self.audit.append("distribution", "floor_unable", {**detail, "result": "floor-unable"})
-        floors.log_unable_warning(self.adapter.kind, reason, purpose)
-        if emit_record:
-            now = self.time()
-            last = self.floor_unable_sent.get(rule)
-            if force_record or last is None or now - last >= self.heartbeat_interval:
-                self.floor_unable_sent[rule] = now
-                self._record("floor-unable", floors.UNABLE)
-        return detail
-
     def _expire_escalations(self) -> None:
         """Close open floor escalations past the answer lifetime and report each as unable."""
         if (self.installed.record is None or self.installed.record_lost
@@ -175,7 +110,7 @@ class DecisionMixin:
         meta = next(iter(held.envelopes.values())).meta if held and held.envelopes else {}
         for entry in expired:
             rule = entry.get("rule") or "floor"
-            self._record_floor_unable(rule, floors.UNABLE_ESCALATION_UNANSWERED, floors.rule_purpose(meta, rule))
+            self.floor_unable.record(rule, floors.UNABLE_ESCALATION_UNANSWERED, floors.rule_purpose(meta, rule))
 
     def _drain_adapter_unable(self) -> None:
         """Consume unable floor events spooled by another process of the home or by the edge loader."""
@@ -183,11 +118,11 @@ class DecisionMixin:
             return
         for event in self.adapter.floor_unable_events():
             if isinstance(event, dict):
-                self._record_floor_unable(str(event.get("rule") or "floor"), str(event.get("reason") or "save_failed"),
+                self.floor_unable.record(str(event.get("rule") or "floor"), str(event.get("reason") or "save_failed"),
                                           event.get("purpose"))
             else:
                 rule, reason, purpose = event
-                self._record_floor_unable(rule, reason, purpose)
+                self.floor_unable.record(rule, reason, purpose)
 
     def _floor_answer(self, held: "install.HeldSet", request: Dict[str, Any]) -> Optional[dict]:
         """Ask the action floor and return its decision when it answers, or None when silent or unable."""
@@ -203,17 +138,17 @@ class DecisionMixin:
         kind = self.adapter.kind
         meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
         layout = self.adapter.floor_layout
-        if (self.reconciling is not None and self.reconciling.get("running_floor") is not None
-                and self.reconciling.get("running_floor") != held.set_id):
+        if (self.reconciliation.reconciling is not None and self.reconciliation.reconciling.get("running_floor") is not None
+                and self.reconciliation.reconciling.get("running_floor") != held.set_id):
             matched = floors.matched_action_rule(kind, held.bodies, request, layout=layout)
             if matched is not None:
-                return None, self._record_floor_unable(
+                return None, self.floor_unable.record(
                     matched, floors.UNABLE_RUNTIME_MISMATCH, floors.rule_purpose(meta, matched))
         answer = floors.ask(kind, held.bodies, request, floor=True, layout=layout,
                             ceiling_names=self._ceiling_names())
         if answer.unable_reason is not None:
             rule_key = answer.rule or "floor"
-            return None, self._record_floor_unable(
+            return None, self.floor_unable.record(
                 rule_key, answer.unable_reason, floors.rule_purpose(meta, rule_key))
         if answer.outcome not in (floors.ALLOW, floors.ESCALATE):
             return None, None
@@ -226,11 +161,11 @@ class DecisionMixin:
             try:
                 counted = book.spend(answer.rule, meta["rate"], self.time())
             except OSError:
-                return None, self._record_floor_unable(
+                return None, self.floor_unable.record(
                     answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
             if counted is None:
                 if answer.allow_only or not kinds.floor_form(kind).escalates:
-                    return None, self._record_floor_unable(
+                    return None, self.floor_unable.record(
                         answer.rule or "floor", floors.UNABLE_RATE_SPENT, purpose)
                 outcome, cause = floors.ESCALATE, floors.RATE
         if outcome == floors.ALLOW:
@@ -240,12 +175,12 @@ class DecisionMixin:
             self.installed.save(replace(record, answers=min(record.answers + 1, 2 ** 32 - 1),
                                         overrides=min(record.overrides + (1 if override else 0), 2 ** 32 - 1)))
         except OSError:
-            return None, self._record_floor_unable(
+            return None, self.floor_unable.record(
                 answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
         mark = self.receipt_mark()
         doc = {"basis": "floor", "cause": cause, "mark": mark, "outcome": outcome, "policy_sha256": held.policy_sha256,
                "purpose": purpose, "would": would.document(would_policy), "zone": answer.zone,
-               **self._receipt_place(request)}
+               **self.receipt_writer.place(request)}
         if counted is not None:
             doc.update(rule=answer.rule, window=counted[0], count=counted[1])
         data, digest = floors.receipt(doc)
@@ -253,7 +188,7 @@ class DecisionMixin:
             try:
                 book.escalated(digest, held.policy_sha256, self.time(), rule=answer.rule)
             except OSError:
-                return None, self._record_floor_unable(
+                return None, self.floor_unable.record(
                     answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
         return {"decision": outcome, "cause": cause, "mark": mark, "basis": "floor",
                 "policy_sha256": held.policy_sha256, "purpose": purpose, "would": would.document(would_policy),

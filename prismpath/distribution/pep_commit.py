@@ -39,42 +39,42 @@ class CommitMixin:
             cause = self._commit_refusal(stream, seq, policy_sha256)
             if cause is not None:
                 return cause
-            self.due = (stream, seq, policy_sha256, self.monotonic() + delay_ms / 1000.0)
+            self.releases.due = (stream, seq, policy_sha256, self.monotonic() + delay_ms / 1000.0)
             return self._record("beat")
         return self._commit_now(stream, seq, policy_sha256)
 
     def _commit_refusal(self, stream: str, seq: int, policy_sha256: str) -> Optional[bytes]:
         """C1 to C3 without the flip: None when the named release may commit, else the refusal's record."""
-        if self.locked:
+        if self.standing.locked:
             return self._refuse("dist:floor-lost")
-        if self.reconciling is not None:
+        if self.reconciliation.reconciling is not None:
             return self._refuse(RECONCILING, seq=seq)                 # C8: nothing changes
         bounds = self._bounds_refusal()
         if bounds is not None:
             return self._refuse(bounds, seq=seq)                       # IS3, IS10: a lost bound never fails open
-        if not self.trust.readable:
+        if not self.standing.trust.readable:
             return self._refuse("dist:unknown-key")                 # K1: decides nothing, commits nothing
-        staged = self.staged
+        staged = self.releases.staged
         if staged is None or not staged.names(stream, seq, policy_sha256):
             return self._record("refused", "dist:not-staged")        # C1: nothing changes
         return None
 
     def _fall_due(self) -> None:
         """B8: a delayed commit whose time has come is made now, its checks run again."""
-        if self.due is None:
+        if self.releases.due is None:
             return
-        stream, seq, policy_sha256, when = self.due
-        if self.staged is None or not self.staged.names(stream, seq, policy_sha256):
-            self.due = None                                          # its release was dropped or replaced
+        stream, seq, policy_sha256, when = self.releases.due
+        if self.releases.staged is None or not self.releases.staged.names(stream, seq, policy_sha256):
+            self.releases.due = None                                          # its release was dropped or replaced
         elif self.monotonic() >= when:
-            self.due = None
+            self.releases.due = None
             self._commit_now(stream, seq, policy_sha256)
 
     def _commit_now(self, stream: str, seq: int, policy_sha256: str) -> bytes:
         cause = self._commit_refusal(stream, seq, policy_sha256)
         if cause is not None:
             return cause
-        staged = self.staged
+        staged = self.releases.staged
         if not self.target.needs <= set(staged.held):
             return self._refuse("dist:incomplete", seq=seq)          # C2
         whole = {artifact: (staged.envelopes[artifact], staged.bodies[artifact]) for artifact in staged.held}
@@ -99,7 +99,7 @@ class CommitMixin:
         cause = self._widening(staged.widens, staged.replaces, staged.bodies, staged.bodies, whole=True)
         if cause is not None:
             return self._refuse(cause, seq=seq)                       # V12 again, against what is active now
-        return self._flip("commit", staged, previous=self.active, floor=Floor(staged.seq, staged.envelope_ids))
+        return self._flip("commit", staged, previous=self.releases.active, floor=Floor(staged.seq, staged.envelope_ids))
 
     @staticmethod
     def _whole(staged: Release) -> bool:
@@ -120,28 +120,28 @@ class CommitMixin:
     def _flip(self, op: str, release: Release, *, previous: Optional[Release], floor: Floor) -> bytes:
         """C4, one step after another, each synced: intent, floor (a commit only), evidence, the artifacts
         (already blobs), the active record, the runtime step, the state record, the clean up."""
-        running = self.active                     # the runtime runs the held release, since the PEP is not reconciling
+        running = self.releases.active                     # the runtime runs the held release, since the PEP is not reconciling
         self._intent(op, release, None, running, False)
         if op == "commit":
-            self.installed.mark_stream(self.stream)                 # L2: before the floor, so no provisioning reopens
-            self.store.write("floor.json", FLOOR_RECORD_FORMAT, {"stream": self.stream, "seq": floor.seq, "ids": sorted(floor.ids)})
-            self.floor = floor
+            self.installed.mark_stream(self.standing.stream)                 # L2: before the floor, so no provisioning reopens
+            self.store.write("floor.json", FLOOR_RECORD_FORMAT, {"stream": self.standing.stream, "seq": floor.seq, "ids": sorted(floor.ids)})
+            self.standing.floor = floor
         event = "committed" if op == "commit" else "rolled-back"
         self.audit.append("distribution", event, {"stream": release.stream, "seq": release.seq,
                                                   "release": release.release, "policy_sha256": release.policy_sha256,
                                                   "envelopes": sorted(release.envelope_ids), "result": event})
         self.store.write("active.json", ACTIVE_RECORD_FORMAT, {"release": release.document(),
                                                  "previous": previous.document() if previous else None})
-        if op == "commit" and self.contained:
+        if op == "commit" and self.reconciliation.contained:
             self.store.remove("contained.json")
-            self.contained = False
+            self.reconciliation.contained = False
         self._end_ring(release)
-        self.active, self.previous, self.held, self.retry_runtime = release, previous, False, False
+        self.releases.active, self.releases.previous, self.standing.held, self.reconciliation.retry_runtime = release, previous, False, False
         if kinds.registered(self.adapter.kind).keeps_zones:          # FB9: kept with the install record
             zones = release.bodies.get("agent.zones")
             self.installed.keep_zones(kinds.read_zones(zones)["protected"] if zones is not None else [])
-        if self.staged is not None and self.staged.seq <= release.seq:
-            self.staged = None
+        if self.releases.staged is not None and self.releases.staged.seq <= release.seq:
+            self.releases.staged = None
         return self._runtime_step((event, None), running)
 
     def _runtime_step(self, owed: Tuple[str, Optional[str]], running: Optional[Release], *,
@@ -157,13 +157,13 @@ class CommitMixin:
                 return self._enter(owed, running, error, floor_before=floor_before)
             self.audit.append("distribution", "runtime_failed", {"error": str(error),
                                                                  "result": "tried again at the next tick"})
-            self.retry_runtime = True
+            self.reconciliation.retry_runtime = True
         return self._settle(owed)
 
     def _same_bodies(self, running: Optional[Release]) -> bool:
         """C10: the held release and `running` have the same bodies, as a renewal's are (X5), so a switch between
         them changes nothing the runtime decides with. The trust kinds are not run, so they are left out."""
-        held = self.active
+        held = self.releases.active
         if held is None or running is None:
             return False
         run = lambda release: {name: body for name, body in release.bodies.items()  # noqa: E731
@@ -180,25 +180,25 @@ class CommitMixin:
         """H5: the decisions in the ring were made under the active policy, and the next record's stream is built
         from the policy `release` makes active. When that is another policy or none, they are dropped, so no
         decision is reported under a policy that did not make it."""
-        before = self.active.bodies.get("policy.core") if self.active is not None else None
+        before = self.releases.active.bodies.get("policy.core") if self.releases.active is not None else None
         after = release.bodies.get("policy.core") if release is not None else None
         if before is None or before != after:
-            self.recent.clear()
+            self.reporting.recent.clear()
             self.adapter.readings()                               # and what the home's other deciders noted
 
     def _cleanup(self) -> None:
-        if self.staged is None:
+        if self.releases.staged is None:
             self.store.remove("staged.json")
         self._keep_blobs()
         self.store.remove("pending.json")
         self._clear_reconcile()
 
     def _clear_reconcile(self) -> None:
-        self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors = reconcile.clear_state(self.store)
+        self.reconciliation.reconcile_since, self.reconciliation.reconcile_timed_out, self.reconciliation.reconcile_errors = reconcile.clear_state(self.store)
 
     def _deadline_reached(self) -> bool:
         deadline_seconds, _defaulted = self.reconcile_deadline()
-        return reconcile.is_deadline_reached(self.reconcile_since, self.reconcile_timed_out, self.time(), deadline_seconds)
+        return reconcile.is_deadline_reached(self.reconciliation.reconcile_since, self.reconciliation.reconcile_timed_out, self.time(), deadline_seconds)
 
     # ------------------------------------------------------------------ section 9.5: reconciling
     def _withdraw_cause(self) -> str:
@@ -210,7 +210,7 @@ class CommitMixin:
             self, owed, running, error, withdrawn=withdrawn, floor_before=floor_before,
             make_state=self._state, withdraw_fn=self._withdraw, withdraw_cause_fn=self._withdraw_cause,
             note_withdrawn_fn=self._note_withdrawn, drain_unable=self._drain_adapter_unable,
-            record_floor_unable=self._record_floor_unable, run_tests=self._run_tests, emit_record=self._record)
+            record_floor_unable=self.floor_unable.record, run_tests=self._run_tests, emit_record=self._record)
 
     def _note_withdrawn(self) -> None:
         reconcile.note_withdrawn(self, PENDING_RECORD_FORMAT)
@@ -220,7 +220,7 @@ class CommitMixin:
         None. HOLD is for `mesh` and `cfs`, which never reconcile, so expiry always fells a release here (C10)."""
         if release.envelopes.keys() != release.held.keys():
             return None                           # a running release whose blobs do not read: still named (C11)
-        cause = standing(self.trust, release, self.store.get, self.time())
+        cause = standing(self.standing.trust, release, self.store.get, self.time())
         cause = cause or (EXPIRED if self._stale() else None)
         return cause or (None if self._inside_ceiling(release) else install.ABOVE_CEILING)
 
@@ -233,13 +233,13 @@ class CommitMixin:
         """C10: hold the held release, and the running one while the withdrawal has not worked, to the tests. A
         held release that falls becomes a lapse with the cause it fell for, never installed. A PEP whose trust
         store does not read treats the held release as none and runs no test. No runtime is tried here."""
-        state = self.reconciling
-        if state is None or self.locked or not self.trust.readable:
+        state = self.reconciliation.reconciling
+        if state is None or self.standing.locked or not self.standing.trust.readable:
             return
         running = self.running()
         if running is not None and state["running_fell"] is None:
             state["running_fell"] = self._fell(running)
-        cause = self._fell(self.active) if self.active is not None else None
+        cause = self._fell(self.releases.active) if self.releases.active is not None else None
         if cause is not None:
             self._held_falls(cause, never_ran)
 
@@ -247,7 +247,7 @@ class CommitMixin:
         """C10: a held release that falls was never run. Its transition becomes a lapse: the intent record is
         written again, the `lapsed` audit event, then an active record that names no release. The PEP owes `lapsed`
         with that cause and no longer the record of the commit or the rollback, and the floor stays (Q4)."""
-        fell, state = self.active, self.reconciling
+        fell, state = self.releases.active, self.reconciliation.reconciling
         if cause == install.ABOVE_CEILING and fell is not None:
             self._audit_ceiling_triggered(
                 trigger="lapse",
@@ -259,18 +259,18 @@ class CommitMixin:
         details = {"seq": fell.seq, "cause": cause, **({"ran": False} if never_ran else {}), "result": "lapsed"}
         self.audit.append("distribution", "lapsed", details)
         self.store.write("active.json", ACTIVE_RECORD_FORMAT, {"release": None,
-                                                 "previous": self.previous.document() if self.previous else None})
+                                                 "previous": self.releases.previous.document() if self.releases.previous else None})
         self._end_ring(None)
-        self.active, self.held = None, False
+        self.releases.active, self.standing.held = None, False
         state["owed"], state["cause"] = self._lapse_event(), cause
         self._keep_blobs()
 
     def _speak_reset_failed(self) -> Optional[bytes]:
         first_rule, purpose = reconcile.first_floor_rule(self.adapter.kind, self.floor_set())
-        before = len(self.outbox)
-        self._record_floor_unable(first_rule, floors.UNABLE_RUNTIME_MISMATCH, purpose,
+        before = len(self.reporting.outbox)
+        self.floor_unable.record(first_rule, floors.UNABLE_RUNTIME_MISMATCH, purpose,
                                   emit_record=True, force_record=True)
-        return self.outbox[-1] if len(self.outbox) > before else None
+        return self.reporting.outbox[-1] if len(self.reporting.outbox) > before else None
 
     def _handle_reconcile_timeout(self) -> Optional[bytes]:
         fallback_set = self.installed.fallback if self._fallback_may_decide() else None
@@ -287,8 +287,8 @@ class CommitMixin:
             note_withdrawn_fn=self._note_withdrawn, leave_fn=self._leave)
 
     def _end_if_switched(self) -> Optional[bytes]:
-        state = self.reconciling
-        if state is not None and state["withdrawn"] and not self.locked and self.active is None and not self.reconcile_timed_out:
+        state = self.reconciliation.reconciling
+        if state is not None and state["withdrawn"] and not self.standing.locked and self.releases.active is None and not self.reconciliation.reconcile_timed_out:
             return self._leave()
         return None
 
@@ -299,7 +299,7 @@ class CommitMixin:
     def abort(self, stream: str, seq: int, policy_sha256: str) -> bytes:
         """Drop the staged release when the abort names it, and change nothing otherwise (A1)."""
         self._check_active()
-        if self.staged is None or not self.staged.names(stream, seq, policy_sha256):
+        if self.releases.staged is None or not self.releases.staged.names(stream, seq, policy_sha256):
             return self._record("beat")
         self._drop_staged()
         self.audit.append("distribution", "aborted", {"stream": stream, "seq": seq, "result": "aborted"})
@@ -314,14 +314,14 @@ class CommitMixin:
         self._fall_due()
         self._drain_adapter_unable()
         self._expire_escalations()
-        if self.reconciling is not None:
+        if self.reconciliation.reconciling is not None:
             return self._try()
         record = self._check_active()
-        if self.retry_runtime and self.reconciling is None:
+        if self.reconciliation.retry_runtime and self.reconciliation.reconciling is None:
             try:
-                if self.active is not None:
-                    self.adapter.activate(self.active)
-                self.retry_runtime = False
+                if self.releases.active is not None:
+                    self.adapter.activate(self.releases.active)
+                self.reconciliation.retry_runtime = False
             except Exception:  # noqa: BLE001 - still the same bodies; the next tick tries again
                 pass
         return record
@@ -337,37 +337,37 @@ class CommitMixin:
         with `dist:revoked` (R5), one above the held ceiling with `dist:above-ceiling` (CL3), and an expired one, or one whose freshness ran out (H16), lapses or is held (X1,
         X7). A reconciling PEP runs the tests of C10 instead, which try no runtime. A staged release is held to the
         same test when a revocation is applied and at a restart, and again at its commit (C3)."""
-        if self.reconciling is not None:
+        if self.reconciliation.reconciling is not None:
             self._run_tests(never_ran=True)
             return self._end_if_switched()
-        if self.locked or not self.trust.readable:
+        if self.standing.locked or not self.standing.trust.readable:
             return None
-        if self.active is None:
+        if self.releases.active is None:
             return None
-        cause = standing(self.trust, self.active, self.store.get, self.time())
+        cause = standing(self.standing.trust, self.releases.active, self.store.get, self.time())
         if cause == REVOKED:
             return self.lapse(cause)
-        if not self._inside_ceiling(self.active):
+        if not self._inside_ceiling(self.releases.active):
             return self.lapse(install.ABOVE_CEILING)                 # CL3: also when a restart came between the two
         if cause != EXPIRED and not self._stale():
             return None
         if self.expiry_response == HOLD:
-            if self.held:
+            if self.standing.held:
                 return None
-            self.held = True
-            self.audit.append("distribution", "held", {"seq": self.active.seq, "cause": "dist:held", "result": "held"})
+            self.standing.held = True
+            self.audit.append("distribution", "held", {"seq": self.releases.active.seq, "cause": "dist:held", "result": "held"})
             return self._record("held", "dist:held")
         return self.lapse(EXPIRED)
 
     def lapse(self, cause: str) -> bytes:
         """X1, R5: go to `no-policy` with `cause`, durably in the order of C7, and make the runtime run nothing. A
         reconciling PEP lapses its held release as C10 does one that fell."""
-        if self.reconciling is not None:
-            if not self.locked and self.active is not None:
+        if self.reconciliation.reconciling is not None:
+            if not self.standing.locked and self.releases.active is not None:
                 self._held_falls(cause, True)
             switched = self._end_if_switched()
             return switched if switched is not None else self._record("beat")
-        running = self.active
+        running = self.releases.active
         if cause == install.ABOVE_CEILING and running is not None:
             self._audit_ceiling_triggered(
                 trigger="lapse",
@@ -379,8 +379,8 @@ class CommitMixin:
         self.audit.append("distribution", "lapsed", {"seq": running.seq if running else None, "cause": cause,
                                                      "result": "lapsed"})
         self.store.write("active.json", ACTIVE_RECORD_FORMAT, {"release": None,
-                                                 "previous": self.previous.document() if self.previous else None})
+                                                 "previous": self.releases.previous.document() if self.releases.previous else None})
         self._end_ring(None)
-        self.active, self.held, self.retry_runtime = None, False, False
+        self.releases.active, self.standing.held, self.reconciliation.retry_runtime = None, False, False
         return self._runtime_step((self._lapse_event(), cause), running)
 

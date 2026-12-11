@@ -53,15 +53,15 @@ class StagingMixin:
         """Verify one sealed envelope and its body and hold it (G1). Returns the stage-ack state record. A
         reconciling PEP stages as in any other state, and the widening rule compares with the held release (C8)."""
         self._check_active()
-        if not self.provisioned:
+        if not self.standing.provisioned:
             return self._refuse("dist:unknown-key")                 # P1, P2 step 4
-        if self.locked and self.stream is None:
+        if self.standing.locked and self.standing.stream is None:
             return self._refuse("dist:floor-lost")
         return self._stage(sealed, body, message=True)
 
     def _stage(self, sealed: bytes, body: bytes, *, message: bool) -> bytes:
         """`stage` once the PEP is provisioned. `message` false is a statement brought by provisioning (IS4, IS13)."""
-        verdict = verify(sealed, body, trust=self.trust, pep=self.view(message), now=int(self.clock()))
+        verdict = verify(sealed, body, trust=self.standing.trust, pep=self.view(message), now=int(self.clock()))
         envelope = verdict.envelope
         envelope_id = envelope.envelope_id if envelope is not None else None
         answer = envelope is not None and envelope.artifact == kinds.ANSWER
@@ -71,7 +71,7 @@ class StagingMixin:
             subject = change_subject_of(bytes(body))                  # H10: the set an install change statement carries
         if self.installed.record_lost and (envelope is None or envelope.artifact not in kinds.ON_TRUST_STREAM):
             return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10
-        if self.locked and not (installing or answer):
+        if self.standing.locked and not (installing or answer):
             return self._refuse("dist:floor-lost")                   # Q5: a locked PEP still takes install statements
         if (self.installed.ceiling_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
                 and envelope.artifact not in (install.CEILING, install.TRUST, kinds.ANSWER)):
@@ -79,8 +79,8 @@ class StagingMixin:
         if (self.installed.floor_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
                 and envelope.artifact not in (install.FLOOR, install.CEILING, install.TRUST, kinds.ANSWER)):
             return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
-        if verdict.time_floor is not None and self.trust.readable and verdict.time_floor > self.trust.time_floor:
-            self.trust = save_trust(self.store, replace(self.trust, time_floor=verdict.time_floor))      # V13, T1
+        if verdict.time_floor is not None and self.standing.trust.readable and verdict.time_floor > self.standing.trust.time_floor:
+            self.standing.trust = save_trust(self.store, replace(self.standing.trust, time_floor=verdict.time_floor))      # V13, T1
         if not verdict.ok:
             if verdict.cause == install.ABOVE_CEILING and envelope is not None:
                 artifact_key = envelope.meta.get("as", envelope.artifact) if installing else envelope.artifact
@@ -111,14 +111,14 @@ class StagingMixin:
         bounds = self._bounds_refusal()
         if bounds is not None:
             return self._refuse(bounds, envelope_id=envelope_id)    # IS3: no release until both bounds are held
-        staged = self.staged
+        staged = self.releases.staged
         if staged is not None and staged.stream == envelope.stream and envelope.seq < staged.seq:
             return self._refuse("dist:seq-replay", envelope_id=envelope_id)   # G2
         if envelope.artifact in kinds.STATEMENTS and staged is not None and staged.stream == envelope.stream \
                 and staged.seq == envelope.seq and (kinds.STATEMENTS - {envelope.artifact}) & set(staged.bodies):
             return self._refuse(kinds.BAD_FORMAT, envelope_id=envelope_id)      # W11: one statement a release
-        if envelope.artifact == "trust.change" and not widening.changes(bytes(body), self.active and
-                                                                        self.active.policy_sha256):
+        if envelope.artifact == "trust.change" and not widening.changes(bytes(body), self.releases.active and
+                                                                        self.releases.active.policy_sha256):
             return self._refuse(widening.UNSIGNED, envelope_id=envelope_id)    # W11: a first install widens
         if envelope.artifact not in kinds.STATEMENTS:
             same = staged is not None and staged.stream == envelope.stream and staged.seq == envelope.seq
@@ -136,7 +136,7 @@ class StagingMixin:
         staged.envelopes[envelope.artifact], staged.bodies[envelope.artifact] = envelope, bytes(body)
         staged.paths[envelope.artifact] = self.store.blob_path(names.body)
         self.store.write("staged.json", STAGED_RELEASE_FORMAT, {"release": staged.document()})
-        self.staged = staged
+        self.releases.staged = staged
         self._keep_blobs()                                           # a replaced release's blobs go (G2), not C11's
         self.audit.append("distribution", "staged", {"envelope_id": envelope_id, "artifact": envelope.artifact,
                                                      "seq": envelope.seq, "release": envelope.release,
@@ -171,7 +171,7 @@ class StagingMixin:
         """V12 against the active release. `artifacts` are the bodies being judged and `staged` what is already
         staged of the same release, where its widening statement is. A PEP that can decide compares one artifact
         at staging and, at commit (`whole`), the whole release, which also sees an artifact the release drops."""
-        active = self.active
+        active = self.releases.active
         answer = None
         if not self.target.decides and active is not None:              # W2: the comparisons it can make (W6)
             for name in sorted(self.target.compares & set(artifacts)):
@@ -279,8 +279,8 @@ class StagingMixin:
         floor_before = self._held_in(record, install.FLOOR)
         floor_before = floor_before.set_id if floor_before is not None else ""
         # CL3: a ceiling that narrows below the active release is no widening; the release lapses and says so itself
-        lapses = (kind == install.CEILING and self.active is not None and bodies
-                  and not install.inside(target, new, self.active.bodies))
+        lapses = (kind == install.CEILING and self.releases.active is not None and bodies
+                  and not install.inside(target, new, self.releases.active.bodies))
         before, bound_before = self.fallback_decides(), self._ceiling_bound()
         self.installed.mark(install=True, **({"ceiling": True} if kind == install.CEILING and bodies else {}))
         self._keep_both(staged, new)
@@ -347,7 +347,7 @@ class StagingMixin:
         new_floor = floor.held()
         floor_before = self._held_in(record, install.FLOOR)
         floor_before = floor_before.set_id if floor_before is not None else ""
-        lapses = self.active is not None and not install.inside(target, new_ceiling, self.active.bodies)
+        lapses = self.releases.active is not None and not install.inside(target, new_ceiling, self.releases.active.bodies)
         before, bound_before = self.fallback_decides(), self._ceiling_bound()
         self.installed.mark(install=True, ceiling=True)
         for staged, new in ((ceiling, new_ceiling), (floor, new_floor)):
@@ -398,8 +398,8 @@ class StagingMixin:
                      and self.floor_set() is not None)
         # FB8, C6: a set the runtime runs, a fallback policy, or an action floor where the runtime holds it (`xdp`)
         in_runtime = kind == install.FALLBACK or (kind == install.FLOOR and floor_in_runtime) or bound_now
-        if in_runtime and self.reconciling is not None:
-            state = self.reconciling
+        if in_runtime and self.reconciliation.reconciling is not None:
+            state = self.reconciliation.reconciling
             if state["withdrawn"]:                                   # C8: the withdrawn runtime runs the new set
                 try:
                     self._withdraw(self._withdraw_cause())
@@ -411,7 +411,7 @@ class StagingMixin:
         if kind == install.FALLBACK and (before or self.fallback_decides()):
             return self._runtime_step(owed, None)                    # FB8: the new fallback set decides at once
         if in_runtime and (kind == install.FLOOR or bound_now):
-            return self._runtime_step(owed, self.active, floor_before=floor_before)   # C6, AF1: the runtime loads it
+            return self._runtime_step(owed, self.releases.active, floor_before=floor_before)   # C6, AF1: the runtime loads it
         return self._record(*owed)
 
     @staticmethod
@@ -493,9 +493,9 @@ class StagingMixin:
             book.answered(open_one)                                  # OP3: before the PEP acts on it
             data, digest = log.append({"basis": "operator", "outcome": doc["answer"], "answer": envelope.envelope_id,
                                        "answers": doc["receipt"], "policy_sha256": held.policy_sha256, "kept": True,
-                                       "mark": self.receipt_mark(), **self._receipt_place(None)}, floors.receipt)
+                                       "mark": self.receipt_mark(), **self.receipt_writer.place(None)}, floors.receipt)
             log.seal(self.instance_key, held.policy_sha256)
-        self.operator_receipts.append({"decision": doc["answer"], "basis": "operator",
+        self.reporting.operator_receipts.append({"decision": doc["answer"], "basis": "operator",
                                        "answer": envelope.envelope_id, "answers": doc["receipt"],
                                        "policy_sha256": held.policy_sha256, "receipt": data, "receipt_sha256": digest})
         self.audit.append("distribution", "answered", {"envelope_id": envelope.envelope_id, "answer": doc["answer"],
@@ -526,7 +526,7 @@ class StagingMixin:
     # ------------------------------------------------------------------ B2: the trust statements
     def _adopt(self, envelope, store: TrustStore) -> None:
         """Make the store a verified trust statement leaves durable before anything reports it (B2, R3)."""
-        self.trust = save_trust(self.store, store)
+        self.standing.trust = save_trust(self.store, store)
         self.audit.append("distribution", "trust-applied", {"envelope_id": envelope.envelope_id, "seq": envelope.seq,
                                                            "artifact": envelope.artifact, "result": "applied"})
 
@@ -534,7 +534,7 @@ class StagingMixin:
         """Apply a verified revocation at once, then drop the staged release and lapse the active one when the
         revocation removed the ground they stand on (R5). A held PEP lapses the same way, which ends the hold
         (X8). A reconciling PEP holds both its releases to the test (C10) and tries no runtime."""
-        self._adopt(envelope, self.trust.apply_revocation(envelope, body, self.stream))
+        self._adopt(envelope, self.standing.trust.apply_revocation(envelope, body, self.standing.stream))
         self._drop_fallen_staged()
         self._check_active()
         return self._record("trust-applied")
@@ -542,7 +542,7 @@ class StagingMixin:
     def _apply_rotation(self, envelope, body: bytes) -> bytes:
         """Apply a verified rotation at once (O3). A release active under a key it retires stays active until it
         expires or is replaced, and a staged one that no longer has a counting signature is dropped (S5)."""
-        self._adopt(envelope, self.trust.apply_rotation(envelope, body))
+        self._adopt(envelope, self.standing.trust.apply_rotation(envelope, body))
         self._drop_fallen_staged()
         self._check_active()
         return self._record("trust-applied")
@@ -550,30 +550,30 @@ class StagingMixin:
     def _apply_controller(self, envelope, body: bytes) -> bytes:
         """Apply a verified `trust.controller` at once (K7). The epoch id starts again at 0 (H15), so the next
         statement under the new key sequence is taken whatever id it carries."""
-        self._adopt(envelope, self.trust.apply_controller(envelope, body))
-        self.epoch = 0
+        self._adopt(envelope, self.standing.trust.apply_controller(envelope, body))
+        self.freshness.epoch = 0
         self._check_active()
         return self._record("trust-applied")
 
     def _drop_fallen_staged(self) -> None:
         """R5: a staged release that no longer stands is dropped."""
-        if self.staged is not None and self.trust.readable and not self._stands(self.staged, active=False):
+        if self.releases.staged is not None and self.standing.trust.readable and not self._stands(self.releases.staged, active=False):
             self._drop_staged()
 
     def _stands(self, release: Release, *, active: bool = True) -> bool:
         """R5 for `release` under the store as it is now (`stands`)."""
-        return stands(self.trust, release, self.store.get, active=active)
+        return stands(self.standing.trust, release, self.store.get, active=active)
 
     # ------------------------------------------------------------------ C1 to C5: commit
     def _drop_staged(self) -> None:
         self.store.remove("staged.json")          # the file first, so a removal that fails leaves the PEP as it was
-        self.staged = None
+        self.releases.staged = None
         self._keep_blobs()
 
     def _keep_blobs(self) -> None:
         """The blobs of the active, the kept and the staged release stay, and those of the running release until
         the withdrawal works (C11). Every other blob goes."""
-        held = [release for release in (self.active, self.previous, self.staged, self.running()) if release is not None]
+        held = [release for release in (self.releases.active, self.releases.previous, self.releases.staged, self.running()) if release is not None]
         self.store.keep_only(name for release in held for one in release.held.values() for name in (one.sealed, one.body))
 
     def _still_valid(self, release: Release, *, early: bool) -> Optional[str]:
@@ -584,15 +584,15 @@ class StagingMixin:
             if early:
                 sealed = self.store.get(release.held[artifact].sealed)
                 envelope_bytes, entries = env.unseal(sealed) if sealed is not None else (b"", [])
-                counted = self.trust.counting(entries, env.signed_message(envelope_bytes), kinds.AUTHORITY)
+                counted = self.standing.trust.counting(entries, env.signed_message(envelope_bytes), kinds.AUTHORITY)
                 if not counted.ok:
                     return counted.cause
             if early and self.has_clock and envelope.not_before - time > SKEW:
                 return "dist:not-yet-valid"
             if envelope.expires and time >= envelope.expires:
                 return "dist:expired"
-            if (envelope.envelope_id in self.trust.revoked_envelopes
-                    or envelope.policy_sha256 in self.trust.revoked_policies):
+            if (envelope.envelope_id in self.standing.trust.revoked_envelopes
+                    or envelope.policy_sha256 in self.standing.trust.revoked_policies):
                 return "dist:revoked"
         return None
 
