@@ -41,6 +41,21 @@ pub struct Evaluation {
     pub raw: Vec<u8>,
     pub engine_disagreements: Vec<Value>,
     pub zone_unknown: Vec<Value>,
+    /// The workspace the call was read in (`HookResult.workspace`).
+    pub workspace: String,
+    /// What a shell command the hook rewrites holds of the owner's protected files, or why that cannot be planned
+    /// here. Only a Bash call evaluated with `hold_files` has one.
+    #[cfg(target_os = "linux")]
+    pub hold: Option<Result<super::zone_hold::HoldPlan, String>>,
+}
+
+/// What a call is evaluated with besides its input and the policy.
+pub struct CallOptions<'a> {
+    /// The paths the hook's own code is loaded from, which are control paths when they sit inside the workspace.
+    pub hook_code: &'a [Bytes],
+    /// Set where a Bash call is rewritten into the per call sandbox: the hold on the owner's protected files is then
+    /// planned before the decision, and the reading's `zone_hold` reads `linked` when a protected file is a link.
+    pub hold_files: bool,
 }
 
 /// A failure to read or decide that the hook answers a deny with.
@@ -94,8 +109,9 @@ pub fn evaluate(
     home: &Path,
     zone: &ZoneSetting,
     session: Option<&Map<String, Value>>,
-    hook_code: &[Bytes],
+    call: &CallOptions,
 ) -> Result<Evaluation, EvaluationFailure> {
+    let (hook_code, hold_files) = (call.hook_code, call.hold_files);
     let workspace = prismpath_rs::reading::hook::workspace_for(input, environment.project_dir.as_deref(), &environment.working_directory);
     let user_home = environment.user_home();
     let config = DiskConfig::for_workspace(&bytes_of(&workspace), &bytes_of(&user_home), Some(&bytes_of(&home.to_string_lossy())), hook_code);
@@ -111,8 +127,17 @@ pub fn evaluate(
     let hooked = hook_call(input, environment.project_dir.as_deref(), &environment.working_directory, &mut reader);
     let classifier_config = Config { allowed_remotes: Vec::new(), allowed_hosts: Vec::new(), zones: reader.zones() };
     let read = hook_reading(input, &hooked, &classifier_config, &mut reader);
-    let read = searched_reading(input, &hooked.call, &hooked.workspace, read, &classifier_config, &mut reader);
+    let mut read = searched_reading(input, &hooked.call, &hooked.workspace, read, &classifier_config, &mut reader);
     drop(reader);
+    #[cfg(target_os = "linux")]
+    let hold = (hold_files && input.get("tool_name").and_then(Value::as_str) == Some("Bash")).then(|| plan_hold(zone, home, &workspace));
+    #[cfg(target_os = "linux")]
+    if let Some(planned) = &hold {
+        // the policy decides on whether a protected file is a link the sandbox cannot hold, and the receipt records it
+        read.zone_hold = if planned.as_ref().is_ok_and(|plan| !plan.linked.is_empty()) { "linked" } else { "none" };
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (hold_files, &mut read);
     let mut reading = match read.to_value() {
         Value::Object(members) => members,
         _ => return Err(EvaluationFailure("a reading is not an object".to_string())),
@@ -127,7 +152,32 @@ pub fn evaluate(
     let canon2::Doc::Obj(members) = doc else { return Err(EvaluationFailure("a reading is not an object".to_string())) };
     let raw = policy.reading_bytes(&members).map_err(EvaluationFailure)?;
     let decision = policy.decide(&raw);
-    Ok(Evaluation { decision, reading, raw, engine_disagreements: Vec::new(), zone_unknown })
+    Ok(Evaluation {
+        decision,
+        reading,
+        raw,
+        engine_disagreements: Vec::new(),
+        zone_unknown,
+        workspace,
+        #[cfg(target_os = "linux")]
+        hold,
+    })
+}
+
+/// `zone_hold.plan` of the zone information point this port has: no zone file declares none, and a fixed answer is the
+/// recorded input's. A zone file is read by the Python hook, so a shell command whose hold would depend on it is not
+/// planned here and the call cannot run in the sandbox.
+#[cfg(target_os = "linux")]
+fn plan_hold(zone: &ZoneSetting, home: &Path, workspace: &str) -> Result<super::zone_hold::HoldPlan, String> {
+    use super::zone_hold::{plan, FixedNames, ZoneInformationPoint};
+    match zone {
+        ZoneSetting::Fixed(answer) => {
+            let names = FixedNames { answer: answer.to_string(), why: "a fixed answer".to_string() };
+            Ok(plan(&ZoneInformationPoint::Names(&names), Path::new(workspace)))
+        }
+        ZoneSetting::FromHome if home_information_point(home).is_none() => Ok(plan(&ZoneInformationPoint::Undeclared, Path::new(workspace))),
+        ZoneSetting::FromHome => Err("the home declares a zone file, which the Python hook reads to hold the owner's protected files, so this command was not decided here and was not run; use `prismpath agent hook` on this platform".to_string()),
+    }
 }
 
 /// `session_state.RESTRICTIVE`.

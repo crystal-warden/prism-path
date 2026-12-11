@@ -90,6 +90,14 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [("generator", "prismpath/portable/gen_context_fixtures.py")],
         "rs": [cargo("prismpath-rs", "test_context", "prismpath-rs/tests/test_context.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/profile": {
+        "py": [pytest("prismpath/tests/test_profile_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_profile_corpus", "prismpath-hotswap-rs/tests/test_profile_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/zone_hold": {
+        "py": [pytest("prismpath/tests/test_zone_hold_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_zone_hold_corpus", "prismpath-hotswap-rs/tests/test_zone_hold_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/sandbox": {
         "py": [pytest("prismpath/tests/test_sandbox_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_sandbox_cross_language", "prismpath-hotswap-rs/tests/test_sandbox_cross_language.rs")],

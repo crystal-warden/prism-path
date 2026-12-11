@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! The program `prismpath-agent-hook`, run as Claude Code runs a hook: bytes on standard input, one JSON line on
-//! standard output, exit status 0. Where the platform has the per call sandbox (Linux) it is the Python hook's to
-//! build, so the Rust program refuses a shell command it would have to rewrite, with its own cause and no receipt.
+//! standard output, exit status 0. Where the platform has the per call sandbox (Linux) a shell command it would have to
+//! rewrite needs the interpreter and runner named in `PRISMPATH_SANDBOX_PYTHON` and `PRISMPATH_SANDBOX_RUNNER`, and
+//! without them it is refused with its own cause and no receipt.
 
 #[path = "common/mod.rs"]
 mod common;
@@ -16,9 +17,14 @@ use support::{corpus, Arena};
 
 /// The program run in the arena's home for `starter`, with `stdin` on its standard input.
 fn run_program(arena: &Arena, starter: &str, stdin: &[u8], project_dir: Option<&str>) -> (String, i32) {
+    run_program_with(arena, starter, stdin, project_dir, &[])
+}
+
+fn run_program_with(arena: &Arena, starter: &str, stdin: &[u8], project_dir: Option<&str>, environment: &[(&str, &str)]) -> (String, i32) {
     let home = arena.homes[starter].display().to_string();
     let mut command = Command::new(env!("CARGO_BIN_EXE_prismpath-agent-hook"));
     command.env_clear().env("HOME", &home).env("USERPROFILE", &home).current_dir(env!("CARGO_MANIFEST_DIR"));
+    command.envs(environment.iter().copied());
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(directory) = project_dir {
         command.env("CLAUDE_PROJECT_DIR", directory);
@@ -68,6 +74,27 @@ fn a_shell_command_the_program_would_have_to_rewrite_is_refused_where_the_platfo
         assert!(!arena.agent_dir("default").join("runs").join(session).join("journal.jsonl").exists(), "no receipt is written for a call that was not decided");
     } else {
         assert_eq!(output["permissionDecision"], "allow");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_shell_command_is_rewritten_when_the_environment_names_the_runner() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let one = corpus["cases"].as_array().unwrap().iter().find(|one| one["label"] == "Bash 'ls'").unwrap();
+    let environment = [("PRISMPATH_SANDBOX_PYTHON", "/usr/bin/python3"), ("PRISMPATH_SANDBOX_RUNNER", "/opt/prismpath/sandbox_exec.py")];
+    let (stdout, code) = run_program_with(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None, &environment);
+    assert_eq!(code, 0);
+    let answer: Value = serde_json::from_str(&stdout).unwrap();
+    let output = &answer["hookSpecificOutput"];
+    // bubblewrap is the one thing the host may lack, and then the answer is the refusal Python gives
+    if output["permissionDecision"] == "allow" {
+        let command = output["updatedInput"]["command"].as_str().unwrap();
+        assert!(command.starts_with("/usr/bin/python3 -I /opt/prismpath/sandbox_exec.py --workspace "), "{command}");
+        assert!(command.ends_with(" -- ls"), "{command}");
+    } else {
+        assert!(output["permissionDecisionReason"].as_str().unwrap().contains("bwrap is missing"), "{stdout}");
     }
 }
 

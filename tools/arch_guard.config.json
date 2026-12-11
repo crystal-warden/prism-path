@@ -552,6 +552,8 @@
       "portable/reading_answers.py",
       "portable/gen_verify_proofs_fixtures.py",
       "portable/gen_sandbox_fixtures.py",
+      "portable/gen_profile_fixtures.py",
+      "portable/gen_zone_hold_fixtures.py",
       "portable/reconcile_corpus.py",
       "safety/__init__.py",
       "safety/benign_corpus.py",

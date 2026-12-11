@@ -27,7 +27,8 @@ COPIES = {
                                                     "merkle_consistency", "merkle_stream", "parse_limits", "predicates", "reach", "reading",
                                                     "rules_source", "safety"]),
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["core_image", "distribution", "hook_io", "host_trace", "hotswap", "install_larger",
-                                                            "merkle_consistency", "merkle_stream", "receipts", "run_store", "sandbox", "verify_proofs"]),
+                                                            "merkle_consistency", "merkle_stream", "profile", "receipts", "run_store", "sandbox", "verify_proofs",
+                                                            "zone_hold"]),
     # the four starter policy images a Rust test records into the agent homes it builds
     "prismpath-hotswap-rs/tests/fixtures/agent_starters": ("prismpath/agent/policy", ["agent_default.core", "agent_review.core", "agent_rules.core",
                                                                                   "agent_session.core"]),

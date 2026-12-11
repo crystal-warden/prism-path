@@ -9,10 +9,13 @@
 //! `agent:hook-error`, never an allow. An allowed call has a receipt in its session's journal before the answer is
 //! given, and an answer that names a receipt names one that was written.
 //!
+//! On Linux an allowed shell command, or one the person approves, runs in the per call sandbox the same policy compiles
+//! to: the answer carries `updatedInput` (`rewrite`, `profile` and `zone_hold`).
+//!
 //! What this port leaves to the Python hook, and says so with a deny and never an allow: the home of a stream
-//! follower and its action floor, a recorded policy manifest, the zone file and the Context Cloud adapter, the per
-//! call sandbox of an allowed shell command, the nested sandbox of `prismpath agent run`, and the older attestation
-//! form. The answer of a call it does decide is Python's byte for byte (`prismpath/portable/conformance/hook_io.json`).
+//! follower and its action floor, a recorded policy manifest, the zone file and the Context Cloud adapter (a shell
+//! command in a home with a zone file is refused), the nested sandbox of `prismpath agent run`, and the older
+//! attestation form. The answer of a call it does decide is Python's byte for byte (`prismpath/portable/conformance/hook_io.json`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -25,7 +28,7 @@ use prismpath_rs::reading::pystr;
 use serde_json::{json, Map, Value};
 
 use super::answer::{self, HOOK_ERROR, SANDBOX_ERROR};
-use super::evaluate::{evaluate, ZoneSetting};
+use super::evaluate::{evaluate, CallOptions, ZoneSetting};
 use super::home::{load_checked, AgentError, Environment, RUNS_DIR};
 use super::pyerr::{decode_utf8, detail, loads, repr};
 use super::session::{read as read_session, AgentFold};
@@ -49,8 +52,8 @@ const MAX_ERROR_FILE: u64 = 1 << 20;
 /// platform has one (`sandbox_hook.supported`, Linux).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxMode {
-    /// As the platform does: Linux has a sandbox, so a shell command this port would have to rewrite is refused with
-    /// `agent:sandbox-unavailable`, since the profile is Python's to compile.
+    /// As the platform does: Linux has a sandbox, so a shell command the policy allows (or asks the person about) is
+    /// rewritten to run in it, and refused with `agent:sandbox-unavailable` when it cannot be.
     Platform,
     /// No sandbox, the decision path of a platform that has none (and of the recorded corpus): a shell command is
     /// decided and not confined.
@@ -75,11 +78,20 @@ pub struct Options {
     pub uncovered: Vec<String>,
     /// The paths the hook's own code is loaded from, which are control paths when they sit inside the workspace.
     pub hook_code: Vec<Bytes>,
+    /// The interpreter and runner program the rewritten shell command names. None refuses every shell command that
+    /// would have been rewritten, since nothing could run it.
+    #[cfg(target_os = "linux")]
+    pub runner: Option<super::rewrite::Runner>,
 }
 
 impl Options {
     pub fn new(environment: Environment) -> Options {
-        Options { environment, decider: crate::run_store::DECIDER.to_string(), zone: ZoneSetting::FromHome, sandbox: SandboxMode::Platform, uncovered: Vec::new(), hook_code: Vec::new() }
+        Options { environment, decider: crate::run_store::DECIDER.to_string(), zone: ZoneSetting::FromHome, sandbox: SandboxMode::Platform,
+            uncovered: Vec::new(),
+            hook_code: Vec::new(),
+            #[cfg(target_os = "linux")]
+            runner: None,
+        }
     }
 }
 
@@ -274,7 +286,8 @@ fn record_outcome(home: &Path, data: &Map<String, Value>, session: &str, event: 
     Ok(answer::NOTHING.to_string())
 }
 
-/// Whether the call is an allowed shell command, or a question the person approves, which Python runs inside the sandbox.
+/// Whether the call is an allowed shell command, or a question the person approves, which runs inside the sandbox.
+#[cfg(target_os = "linux")]
 fn needs_sandbox(data: &Map<String, Value>, decision: &CoreDecision, options: &Options) -> bool {
     let has_command = data.get("tool_input").and_then(Value::as_object).is_some_and(|input| input.get("command").is_some_and(Value::is_string));
     let runs = decision.kind == DecisionKind::Allow || (decision.kind == DecisionKind::Escalate && has_command);
@@ -288,23 +301,40 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
     }
     let input = Value::Object(data.clone());
     let refused_for_sandbox = std::cell::RefCell::new(None::<String>);
+    #[cfg(target_os = "linux")]
+    let sandboxed = std::cell::RefCell::new(None::<(super::rewrite::Prepared, String)>);
     let runs = runs_dir(home);
     let propose = |state: Option<&Value>| -> Result<Proposal<'static>, String> {
         let history = state.and_then(Value::as_object);
-        let evaluation = evaluate(&input, &options.environment, &policy, home, &options.zone, history, &options.hook_code).map_err(|failure| failure.0)?;
-        if needs_sandbox(data, &evaluation.decision, options) {
-            *refused_for_sandbox.borrow_mut() = Some(
-                "the per call sandbox of a shell command is built by the Python hook, so this command was not decided here and was not run; use `prismpath agent hook` on this platform".to_string(),
-            );
-            return Err("sandbox".to_string());
+        let hold_files = data.get("tool_name").and_then(Value::as_str) == Some("Bash") && options.sandbox.supported();
+        let evaluation = evaluate(&input, &options.environment, &policy, home, &options.zone, history, &CallOptions { hook_code: &options.hook_code, hold_files }).map_err(|failure| failure.0)?;
+        #[cfg(target_os = "linux")]
+        {
+            *sandboxed.borrow_mut() = None;
+            if needs_sandbox(data, &evaluation.decision, options) {
+                match super::rewrite::prepare(data, home, &policy, &evaluation, options.runner.as_ref()) {
+                    Ok(prepared) => *sandboxed.borrow_mut() = Some((prepared, evaluation.workspace.clone())),
+                    Err(reason) => {
+                        *refused_for_sandbox.borrow_mut() = Some(reason);
+                        return Err("sandbox".to_string());
+                    }
+                }
+            }
         }
-        let extras = Extras {
+        #[allow(unused_mut)]
+        let mut extras = Extras {
             tool_use_id: data.get("tool_use_id").and_then(Value::as_str).map(str::to_string),
             uncovered: options.uncovered.clone(),
             engine_disagreements: evaluation.engine_disagreements,
             zone_unknown: evaluation.zone_unknown,
             ..Extras::default()
         };
+        #[cfg(target_os = "linux")]
+        if let Some((prepared, _)) = sandboxed.borrow().as_ref() {
+            extras.sandbox_profile = Some(prepared.profile_sha256.clone());
+            extras.sandbox_backend = Some(super::rewrite::BACKEND.to_string());
+            extras.zone_hold = prepared.hold.record();
+        }
         Ok(Proposal { reading: evaluation.raw, decision: governor_decision(&evaluation.decision), extras: ExtrasOf::Fixed(Box::new(extras)) })
     };
     let (image, decider, session_name) = (policy.image.clone(), options.decider.clone(), session.to_string());
@@ -337,6 +367,10 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
         "escalate" => DecisionKind::Escalate,
         _ => DecisionKind::Refuse,
     };
+    #[cfg(target_os = "linux")]
+    if let (Some((prepared, workspace)), Some(runner)) = (sandboxed.into_inner(), options.runner.as_ref()) {
+        return super::rewrite::answer(&prepared, data, home, &policy, &workspace, runner, &options.hook_code, session, index, kind, decision.cause.as_deref(), decision.cause_code).map_err(Stop::Sandbox);
+    }
     Ok(answer::decision_answer(kind, decision.cause.as_deref(), decision.cause_code, &answer::receipt_id(session, index)))
 }
 

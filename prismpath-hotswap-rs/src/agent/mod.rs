@@ -11,6 +11,9 @@
 //!   search    the walk below a Grep or Glob for a link out of the workspace
 //!   answer    the text the hook prints
 //!   pyerr     what Python says when the input does not read
+//!   profile   the sandbox profile a policy image compiles to (Linux)
+//!   zone_hold the owner's protected files a shell command holds read only (Linux)
+//!   rewrite   an allowed shell command rewritten to run in the per call sandbox (Linux)
 //!
 //! Python is the reference. The same input, workspace and home give the same standard output, exit code, journal
 //! lines and outcome lines (`prismpath/portable/conformance/hook_io.json`). The reading is `prismpath_rs::reading`.
@@ -19,10 +22,16 @@ pub mod answer;
 pub mod evaluate;
 pub mod home;
 pub mod hook;
+#[cfg(target_os = "linux")]
+pub mod profile;
 pub mod pyerr;
+#[cfg(target_os = "linux")]
+pub mod rewrite;
 pub mod search;
 pub mod session;
 pub mod tables;
+#[cfg(target_os = "linux")]
+pub mod zone_hold;
 
 pub use evaluate::ZoneSetting;
 pub use home::{AgentError, Environment};

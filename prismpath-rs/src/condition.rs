@@ -747,7 +747,7 @@ fn compare_op(op: &str, left: &Value, right: &Value) -> bool {
     }
 }
 
-fn ev_node(node: &Ast, ctx: &HashMap<String, Value>, depth: usize) -> Result<Value, PredicateError> {
+pub(crate) fn ev_node(node: &Ast, ctx: &HashMap<String, Value>, depth: usize) -> Result<Value, PredicateError> {
     if depth > MAX_DEPTH {
         return perr("predicate nested too deeply");
     }

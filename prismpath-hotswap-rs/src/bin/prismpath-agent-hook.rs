@@ -12,7 +12,13 @@ use prismpath_hotswap_rs::agent::{hook_within, Environment, Options, HOOK_DEADLI
 
 fn main() {
     let mut raw = Vec::new();
-    let options = Options::new(Environment::from_process());
+    #[allow(unused_mut)]
+    let mut options = Options::new(Environment::from_process());
+    // the interpreter and runner program an allowed shell command is rewritten to run under; without both, such a command is refused
+    #[cfg(target_os = "linux")]
+    if let (Ok(python), Ok(script)) = (std::env::var("PRISMPATH_SANDBOX_PYTHON"), std::env::var("PRISMPATH_SANDBOX_RUNNER")) {
+        options.runner = Some(prismpath_hotswap_rs::agent::rewrite::Runner { python, script });
+    }
     let text = match std::io::stdin().read_to_end(&mut raw) {
         Ok(_) => hook_within(&raw, &options, HOOK_DEADLINE),
         Err(failure) => prismpath_hotswap_rs::agent::hook::unreadable_input(&options, &failure.to_string()),
