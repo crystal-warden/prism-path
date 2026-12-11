@@ -185,7 +185,7 @@ It does not prove the receipts are complete. A deployment can leave a decision o
 - **Verify**: output hash → Merkle path → root → `ots verify` (honest "Pending confirmation in Bitcoin blockchain" in session, upgrades later).
 - **Tamper evident**: corrupted Merkle sibling → False; absent hash → rejected.
 
-**REMAINING (task #53, the ~1 to 2wk defensible IP):** out of band `cw-ledger-anchor`/`cw-ledger-upgrade` timers (deploy when a ledger produces data); `prismpath ledger verify --ots` CLI; the **AIR GAP TIER** (egress stamp / batch forward / RFC-3161 fallback); the C1 compensations (ingestion boundary + POLICY_HASH binding). The connected v1 upgrades the ledger's attestation from *accident*-tamper evident to *adversarial* temporal integrity for internet connected deployments; air gap tier extends it to DIB/OT/healthcare.
+Nothing in this section remains open. The out of band timers, the verify command, the air gap tier and the compensations were delivered later, and the next section describes each. The timer units are staged and not enabled until a ledger produces data. The connected v1 upgrades the ledger's attestation from *accident*-tamper evident to *adversarial* temporal integrity for internet connected deployments. The air gap tier extends it to DIB, OT and healthcare.
 
 
 ## AIR GAP TIER: DELIVERED + VALIDATED (2026-07-21, #53)

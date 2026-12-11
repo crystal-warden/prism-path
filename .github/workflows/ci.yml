@@ -340,7 +340,7 @@ jobs:
           PRISMPATH_REQUIRE_GEMARA: "1"
         run: |
           set -o pipefail
-          python -m pytest -q -rs prismpath/tests/test_distribution_gemara.py | tee /tmp/gemara-tests.txt
+          python -m pytest -q -rs prismpath/tests/test_distribution_gemara.py prismpath/tests/test_gemara_policy_terms.py | tee /tmp/gemara-tests.txt
           ! grep -q "SKIPPED" /tmp/gemara-tests.txt
       - name: A Policy emitted from a test release and a test people file passes cue vet -c -d '#Policy'
         run: |
