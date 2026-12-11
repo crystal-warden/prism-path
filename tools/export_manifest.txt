@@ -577,6 +577,7 @@ prismpath/portable/conformance/distribution.json
 prismpath/portable/conformance/durable.json
 prismpath/portable/conformance/field_definitions.json
 prismpath/portable/conformance/flows.json
+prismpath/portable/conformance/hook_io.json
 prismpath/portable/conformance/host_trace.json
 prismpath/portable/conformance/hotswap.json
 prismpath/portable/conformance/install_larger.json
@@ -604,6 +605,7 @@ prismpath/portable/gen_crypto_migration_fixtures.py
 prismpath/portable/gen_distribution_corpus.py
 prismpath/portable/gen_durable_fixtures.py
 prismpath/portable/gen_field_definitions.py
+prismpath/portable/gen_hook_io_fixtures.py
 prismpath/portable/gen_host_trace_fixtures.py
 prismpath/portable/gen_hotswap_fixtures.py
 prismpath/portable/gen_install_larger_fixtures.py
@@ -983,6 +985,7 @@ prismpath/tests/test_guard.py
 prismpath/tests/test_guard_ledger.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
+prismpath/tests/test_hook_io_corpus.py
 prismpath/tests/test_host_trace_corpus.py
 prismpath/tests/test_hotswap_audit_reasons.py
 prismpath/tests/test_import_layers.py
