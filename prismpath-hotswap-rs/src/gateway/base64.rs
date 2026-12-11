@@ -36,7 +36,7 @@ pub fn encode_url(data: &[u8]) -> String {
 fn decode_with(alphabet: &[u8; 64], text: &str, padded: bool) -> Option<Vec<u8>> {
     let body = if padded {
         let digits = text.trim_end_matches('=');
-        if text.len() % 4 != 0 || text.len() - digits.len() > 2 {
+        if !text.len().is_multiple_of(4) || text.len() - digits.len() > 2 {
             return None;
         }
         digits

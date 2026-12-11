@@ -508,7 +508,7 @@ pub fn decode_b64_f32(b64: &str) -> Result<Vec<f32>, String> {
     // A length that is not a whole number of quartets has no valid decode, and one to three
     // characters of padding would make `len / 4 * 3 - pad` underflow below before the decoded
     // length is ever checked. Refuse the input instead of computing a bogus capacity.
-    if len % 4 != 0 {
+    if !len.is_multiple_of(4) {
         return Err(format!("base64 string of {len} chars is not a multiple of 4"));
     }
     let pad = if len >= 2 && input[len - 1] == b'=' {

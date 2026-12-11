@@ -66,7 +66,7 @@ fn base64_encode(data: &[u8]) -> String {
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let body = text.trim_end_matches('=');
     let padding = text.len() - body.len();
-    if padding > 2 || text.len() % 4 != 0 || !body.bytes().all(|byte| ALPHABET.contains(&byte)) {
+    if padding > 2 || !text.len().is_multiple_of(4) || !body.bytes().all(|byte| ALPHABET.contains(&byte)) {
         return None;
     }
     let mut out = Vec::with_capacity(body.len() * 3 / 4);
