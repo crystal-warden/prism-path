@@ -4,12 +4,14 @@
 interruption during sealing, during acknowledgment and during deletion is finished or reported on
 recovery, never silent; a replayed or forged acknowledgment deletes nothing before or after a
 restart; a disk limit records the gap before the bytes go; a corrupt data file is a named loss."""
+import hashlib
 import json
 import os
 from pathlib import Path
 
 import pytest
 
+from prismpath import canon
 from prismpath.telemetry import ackchannel
 from prismpath.telemetry import epoch_journal as journal_module
 from prismpath.telemetry import zeckendorf as zeck
@@ -203,3 +205,66 @@ def test_every_line_and_file_is_canon2_and_a_legacy_journal_is_refused(tmp_path)
     with pytest.raises(journal_module.JournalCorrupt, match="not a canon/2 document"):
         journal_module.EpochJournal(str(legacy), block_bits=64, max_data_epochs=5)
     assert (legacy / "chain.jsonl").read_bytes() == before          # refused, not truncated
+
+
+def _chain_lines(tmp_path):
+    path = tmp_path / "journal" / "chain.jsonl"
+    return path, path.read_text(encoding="utf-8").splitlines()
+
+
+def _a_vouched_data_file(tmp_path, text):
+    """A data file the chain line vouches for, so only its shape is wrong."""
+    path, lines = _chain_lines(tmp_path)
+    record = canon.loads_document(lines[1])
+    record.pop("encoding")
+    data = text.encode("utf-8")
+    record.update(data_sha256=hashlib.sha256(data).hexdigest(), data_length=len(data))
+    lines[1] = canon.canon2_bytes(canon.tagged(record)).decode()
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    (tmp_path / "journal" / "epochs" / "1.json").write_text(text, encoding="utf-8")
+
+
+def _two_sealed(tmp_path):
+    journal = _journal(tmp_path)
+    journal.seal(_bits(0))
+    journal.seal(_bits(1))
+
+
+@pytest.mark.parametrize("text", ['{"a":1}', '["0101",7]', '["0101", "1100"]'])
+def test_a_data_file_the_chain_vouches_for_but_that_is_not_a_list_of_text_is_corrupt(tmp_path, text):
+    _two_sealed(tmp_path)
+    _a_vouched_data_file(tmp_path, text)
+    with pytest.raises(journal_module.JournalCorrupt):
+        _journal(tmp_path)
+
+
+def test_a_file_in_the_epochs_directory_not_named_for_an_epoch_is_corrupt(tmp_path):
+    _two_sealed(tmp_path)
+    (tmp_path / "journal" / "epochs" / "notes.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(journal_module.JournalCorrupt):
+        _journal(tmp_path)
+
+
+@pytest.mark.parametrize("state", [{"acked_through": 5, "last_seq": 1}, {"acked_through": None, "last_seq": True},
+                                   {"acked_through": None, "last_seq": "3"}])
+def test_an_acknowledgment_state_of_the_wrong_type_is_corrupt(tmp_path, state):
+    _two_sealed(tmp_path)
+    (tmp_path / "journal" / "acks.json").write_bytes(canon.canon2_bytes(canon.tagged(state)))
+    with pytest.raises(journal_module.JournalCorrupt):
+        _journal(tmp_path)
+
+
+def test_a_gap_line_or_chain_line_missing_a_member_is_corrupt(tmp_path):
+    _two_sealed(tmp_path)
+    gaps = tmp_path / "journal" / "gaps.jsonl"
+    gaps.write_bytes(canon.canon2_bytes(canon.tagged({"reason": "pressure"})) + b"\n")
+    with pytest.raises(journal_module.JournalCorrupt):
+        _journal(tmp_path)
+    gaps.unlink()
+    path, lines = _chain_lines(tmp_path)
+    record = canon.loads_document(lines[1])
+    record.pop("encoding")
+    record.pop("chained_root")
+    path.write_text(lines[0] + "\n" + canon.canon2_bytes(canon.tagged(record)).decode() + "\n", encoding="utf-8")
+    with pytest.raises(journal_module.JournalCorrupt):
+        _journal(tmp_path)

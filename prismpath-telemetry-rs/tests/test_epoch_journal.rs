@@ -114,7 +114,7 @@ fn replay(case: &Value, secret: &[u8]) {
 #[test]
 fn corpus_pinned() {
     let corpus = corpus();
-    assert_eq!(corpus["epoch_journal"]["cases"].as_array().unwrap().len(), 27);
+    assert_eq!(corpus["epoch_journal"]["cases"].as_array().unwrap().len(), 35);
 }
 
 #[test]

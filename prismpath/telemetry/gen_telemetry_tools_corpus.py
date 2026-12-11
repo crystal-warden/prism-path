@@ -430,6 +430,45 @@ def _a_chain_line_with(script, index, **changes):
     return "".join(line + "\n" for line in lines)
 
 
+def _vouched_data(script, epoch, text):
+    """Write `text` as an epoch's data file and give its chain line the file's hash and length, so only the shape of
+    what the file holds is wrong."""
+    data = text.encode("utf-8")
+    script.write(f"epochs/{epoch}.json", text)
+    script.write("chain.jsonl", _a_chain_line_with(script, epoch, data_sha256=hashlib.sha256(data).hexdigest(),
+                                                   data_length=len(data)))
+    return script
+
+
+def _a_journal_whose_files_are_not_what_the_writer_wrote():
+    cases = []
+    for name, text in (("a_data_file_that_is_not_a_list_of_blocks_is_corrupt", '{"a":1}'),
+                       ("a_data_file_with_a_block_that_is_not_text_is_corrupt", '["0101",7]'),
+                       ("a_data_file_that_is_not_canon_2_is_corrupt", '["0101", "1100"]')):
+        script = _Script(name).open().seal(0).seal(1)
+        cases.append(_vouched_data(script, 1, text).open().done())
+    script = _Script("a_file_in_the_epochs_directory_not_named_for_an_epoch_is_corrupt").open().seal(0)
+    script.write("epochs/notes.json", "[]")
+    cases.append(script.open().done())
+    script = _Script("an_acknowledgment_state_of_the_wrong_type_is_corrupt").open().seal(0)
+    script.write("acks.json", canon.canon2_bytes(canon.tagged({"acked_through": 5, "last_seq": 1})).decode())
+    cases.append(script.open().done())
+    script = _Script("a_sequence_that_is_a_boolean_is_corrupt").open().seal(0)
+    script.write("acks.json", canon.canon2_bytes(canon.tagged({"acked_through": None, "last_seq": True})).decode())
+    cases.append(script.open().done())
+    script = _Script("a_gap_line_with_no_epoch_is_corrupt").open().seal(0)
+    script.write("gaps.jsonl", _chain_line({"reason": "pressure"}))
+    cases.append(script.open().done())
+    script = _Script("a_chain_line_with_no_chained_root_is_corrupt").open().seal(0).seal(1)
+    lines = script.read("chain.jsonl").splitlines()
+    record = canon.loads_document(lines[1])
+    record.pop("encoding")
+    record.pop("chained_root")
+    script.write("chain.jsonl", lines[0] + "\n" + _chain_line(record))
+    cases.append(script.open().done())
+    return cases
+
+
 def epoch_journal_cases():
     cases = []
     cases.append(_Script("a_restart_keeps_everything").open().seal(0).seal(1).seal(2).open().done())
@@ -480,6 +519,7 @@ def epoch_journal_cases():
 
     cases.extend(_acknowledgment_histories())
     cases.extend(_pressure_and_damage_histories())
+    cases.extend(_a_journal_whose_files_are_not_what_the_writer_wrote())
     return {"secret_hex": ACK_SECRET.hex(), "cases": cases}
 
 
