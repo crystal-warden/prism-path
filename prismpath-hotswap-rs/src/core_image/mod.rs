@@ -10,8 +10,8 @@
 //!   policy        `Policy::new(image, domain)`, the one decision API a target kind of any name calls
 //!   evidence      a run of decisions as signed evidence: produce it, verify it
 //!
-//! Python is the reference. `core_evidence produce`, `policy`, `render` and `verify` (the example of this crate) are
-//! thin callers of this module, and the cross language tests hold both to Python's bytes.
+//! Python is the reference. The `core_evidence` command line (`produce`, `policy`, `render` and `verify`) is a thin
+//! caller of this module, and the cross language tests hold both to Python's bytes.
 
 pub mod core_policy;
 pub mod core_render;

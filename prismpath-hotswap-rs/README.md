@@ -110,6 +110,15 @@ a root was signed (the statement's `time_us` is the signer's clock). The writers
 (telemetry epochs, eBPF receipt sealing, the mesh firmware, the Rust, Go and JavaScript kernels) do
 not yet produce root statements; see the changelog.
 
+## Core images
+
+`src/core_image/` is the Rust side of `prismpath.kernel` for a signed `prismpath.core/1` policy image and of
+`prismpath.ledgers.core_evidence`. `core_image::Policy::new(image, domain)` loads an image under the reading domain of
+a target kind (`core_image::ReadingDomain`, the kind supplies its own) and `decide` gives each reading's decision, as
+`prismpath.kernel.decision.Policy` does. `core_image::domain` is the walk over a policy's reading domain by classes of
+values, and `core_image::evidence` produces and verifies a run of decisions as signed evidence. `tests/test_core_image.rs`
+holds the library to the Python reference by `core_image.json`.
+
 ## Policy distribution
 
 `src/dist/` is the Rust side of `docs/design/spec-policy-distribution.md`, mirroring

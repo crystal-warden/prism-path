@@ -161,7 +161,7 @@ fn every_image_is_built_or_refused_as_the_reference_does() {
             // the reference raises on a list as a constant; the port names it outside the domain (DIVERGENCES.md)
             assert!(outside.is_some(), "{name} outside_domain");
         } else {
-            assert_eq!(outside.map(Value::from), Some(case["outside_domain"].clone()).filter(|v| !v.is_null()), "{name} outside_domain");
+            assert_eq!(outside.map(Value::from), Some(case["outside_domain"].clone()).filter(|value| !value.is_null()), "{name} outside_domain");
         }
         let Doc::Obj(top) = &doc else { panic!("an image is an object") };
         let Some((_, Doc::Obj(fields))) = top.iter().find(|(key, _)| key == "fields") else { panic!("an image has fields") };
