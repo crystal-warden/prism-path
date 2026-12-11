@@ -148,6 +148,7 @@ prismpath-rs/tests/test_durable.rs
 prismpath-rs/tests/test_engine_cross_language.rs
 prismpath-rs/tests/test_engine_surface.rs
 prismpath-rs/tests/test_field_definitions.rs
+prismpath-rs/tests/test_locked_flows.rs
 prismpath-rs/tests/test_merkle_consistency.rs
 prismpath-rs/tests/test_merkle_stream.rs
 prismpath-rs/tests/test_overflow_refused.rs
