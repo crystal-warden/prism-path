@@ -88,7 +88,8 @@ def test_case_016_an_unreadable_trust_store_refuses_every_envelope(tmp_path):
     stored = GEN.trust_store().save(str(tmp_path / "trust.json"))
     assert TrustStore.load(stored.path) == stored and _verify(good, trust=TrustStore.load(stored.path)).ok
     raw = (tmp_path / "trust.json").read_bytes()
-    for broken in (raw[:-1], raw + b"\n", raw.replace(b'"threshold":1', b'"threshold":2'), b""):
+    # a threshold above four, the most authority keys a store holds, is a malformed store
+    for broken in (raw[:-1], raw + b"\n", raw.replace(b'"threshold":1', b'"threshold":5'), b""):
         (tmp_path / "trust.json").write_bytes(broken)
         store = TrustStore.load(str(tmp_path / "trust.json"))
         assert not store.readable and _verify(good, trust=store).cause == "dist:unknown-key"
@@ -312,4 +313,8 @@ def test_verify_envelope_stops_before_the_body_and_agrees_with_the_whole_verify(
         elif early.envelope is not None:
             assert whole["cause"] not in {"dist:bad-format", "dist:unknown-key", "sig:invalid", "dist:target-mismatch",
                                           "dist:not-yet-valid", "dist:expired", "dist:revoked", "dist:seq-replay"} \
-                or case["body"] == "", case["name"]           # dist:trust-replay may also come of R6 at V11
+                or case["body"] == "" or case["name"] in REFUSED_IN_THE_BODY, case["name"]   # dist:trust-replay may also come of R6 at V11
+
+
+# Cases whose refusal comes of reading the body, after V8: a rotation whose threshold is out of range is a malformed body.
+REFUSED_IN_THE_BODY = frozenset({"376_raising_to_five", "376_raising_to_five_on_mesh"})
