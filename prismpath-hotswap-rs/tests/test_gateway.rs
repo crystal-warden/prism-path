@@ -67,6 +67,7 @@ mod tempfile_dir {
             static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let path = std::env::temp_dir().join(format!("gateway-test-{}-{}", std::process::id(), COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
             std::fs::create_dir_all(&path).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
             Dir(path)
         }
 
@@ -183,5 +184,111 @@ fn every_client_certificate_header_of_the_corpus_reads_as_python_read_it() {
         let values: Vec<&str> = case["values"].as_array().unwrap().iter().map(text).collect();
         let found = reader.read(&values, case["peer"].as_str()).unwrap_or_else(|_| "error".to_string());
         assert_eq!(found, text(&case["expect"]), "{name}");
+    }
+}
+
+// ------------------------------------------------------------------ agents (section 13.3)
+
+/// The agents an enrollment reads to, as the corpus spells them.
+fn enrollment_summary(body: &[u8]) -> Result<Value, &'static str> {
+    use prismpath_hotswap_rs::gateway::agents::classes;
+    use prismpath_hotswap_rs::gateway::kind::read_agent_enrollment;
+    let read = read_agent_enrollment(body).map_err(|refused| refused.cause)?;
+    let rows: Vec<Value> = read.agents.iter().map(|entry| serde_json::json!([entry.name, entry.key_id(), entry.expires, entry.attestation])).collect();
+    Ok(serde_json::json!({"agents": rows, "revoked": read.revoked, "classes": classes(&read)}))
+}
+
+fn binding_summary(body: &[u8]) -> Result<Value, &'static str> {
+    use prismpath_hotswap_rs::gateway::kind::read_agent_binding;
+    let read = read_agent_binding(body).map_err(|refused| refused.cause)?;
+    let roles: serde_json::Map<String, Value> = read.roles_of.iter().map(|(role, pairs)| (role.clone(), serde_json::json!(pairs.iter().map(|(route, secret)| [route, secret]).collect::<Vec<_>>()))).collect();
+    Ok(serde_json::json!({"agents": read.agents, "roles": roles, "secrets": read.secrets, "routes": read.routes(), "headers": read.headers()}))
+}
+
+/// case_282 for the agent kinds: an enrollment reads only as sorted P-256 keys with their expiry and its revoked ids.
+#[test]
+fn every_agent_enrollment_of_the_corpus_reads_as_python_read_it() {
+    for case in corpus()["agents"]["enrollments"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        match enrollment_summary(&bytes(&case["body"])) {
+            Ok(found) => assert_eq!(found, case["expect"], "{name}"),
+            Err(cause) => assert_eq!(cause, text(&case["expect"]["cause"]), "{name}"),
+        }
+    }
+}
+
+/// An agent binding reads only as roles that exist, secrets that have headers, and no two secrets in one header.
+#[test]
+fn every_agent_binding_of_the_corpus_reads_as_python_read_it() {
+    for case in corpus()["agents"]["bindings"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        match binding_summary(&bytes(&case["body"])) {
+            Ok(found) => assert_eq!(found, case["expect"], "{name}"),
+            Err(cause) => assert_eq!(cause, text(&case["expect"]["cause"]), "{name}"),
+        }
+    }
+}
+
+fn check_value(check: &prismpath_hotswap_rs::gateway::agents::Check) -> Value {
+    serde_json::json!({"agent": check.agent, "why": check.why, "key": check.key, "attestation": check.attestation})
+}
+
+/// The signature of a request reads as Python read it against an enrollment and a binding: the window, the start of
+/// the gateway, expiry, revocation, a replay and every way the header can be malformed.
+#[test]
+fn every_agent_signature_of_the_corpus_reads_as_python_read_it() {
+    use prismpath_hotswap_rs::gateway::agents::{Agents, Nonces};
+    use prismpath_hotswap_rs::gateway::kind::{read_agent_binding, read_agent_enrollment};
+    for case in corpus()["agents"]["checks"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        let now = case["now"].as_i64().unwrap();
+        let reader = Agents::from_docs(read_agent_enrollment(&bytes(&case["enrollment"])).unwrap(), read_agent_binding(&bytes(&case["binding"])).unwrap(), fixed_clock(now)).unwrap();
+        let mut nonces = Nonces::new(fixed_clock(now));
+        nonces.started = case["started"].as_i64().unwrap();
+        for step in case["steps"].as_array().unwrap() {
+            let values: Vec<&str> = step["values"].as_array().unwrap().iter().map(text).collect();
+            let check = reader.read(&values, text(&step["method"]), text(&step["target"]), &bytes(&step["body"]), &nonces);
+            assert_eq!(check_value(&check), step["expect"], "{name}");
+        }
+    }
+}
+
+/// The broker's record of a decision, what an allowed request attaches and why a request went without.
+#[test]
+fn every_broker_record_of_the_corpus_is_what_python_wrote() {
+    use prismpath_hotswap_rs::gateway::agents::Check;
+    use prismpath_hotswap_rs::gateway::decide::Broker;
+    use prismpath_hotswap_rs::gateway::kind::read_agent_binding;
+    use prismpath_hotswap_rs::governor::Decision;
+    for case in corpus()["agents"]["brokers"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        let directory = tempfile_dir::Dir::new();
+        if let Some(secrets) = case["secrets"].as_object() {
+            let held = secrets.iter().map(|(key, value)| (key.clone(), text(value).to_string())).collect();
+            prismpath_hotswap_rs::gateway::secret_store::write(directory.path(), &held).unwrap();
+        }
+        let store = Arc::new(prismpath_hotswap_rs::gateway::secret_store::SecretStore::new(directory.path()));
+        assert_eq!(store.failure().is_none(), case["secrets"].is_object(), "{name}: {:?}", store.failure());
+        let binding = read_agent_binding(&bytes(&case["binding"])).unwrap();
+        for item in case["requests"].as_array().unwrap() {
+            let route = text(&item["route"]);
+            let check = item["check"].as_object().map(|held| Check {
+                agent: text(&held["agent"]).to_string(),
+                why: ["ok", "none", "malformed", "unknown-key", "revoked", "expired", "stale", "bad-signature", "replay"].into_iter().find(|why| *why == text(&held["why"])).unwrap(),
+                key: held.get("key").and_then(Value::as_str).map(str::to_string),
+                attestation: held.get("attestation").and_then(Value::as_str).map(str::to_string),
+            });
+            let roles = match &check {
+                Some(held) if held.why == "ok" => binding.roles(&held.agent),
+                _ => Default::default(),
+            };
+            let broker = Broker::new(Some(store.clone()), check, route, binding.plan(&roles, route), binding.needs(route), binding.headers().into_iter().map(str::to_string).collect());
+            let decision = Decision { kind: text(&item["decision"]).to_string(), cause: None, cause_code: None, verdict: Value::Null };
+            let record = broker.record(&decision);
+            let expect = &item["expect"];
+            assert_eq!(record, expect["record"], "{name} {route}");
+            assert_eq!(serde_json::json!(broker.values()), expect["values"], "{name} {route}");
+            assert_eq!(broker.refused().map_or(Value::Null, |why| serde_json::json!(why)), expect["refused"], "{name} {route}");
+        }
     }
 }

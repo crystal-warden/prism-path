@@ -22,8 +22,6 @@ pub const FILE: &str = "secrets.json";
 pub const FORMAT: &str = "prismpath.gateway-secrets/1";
 const MAX_BYTES: u64 = 256 * 1024;
 const MAX_VALUE: usize = 8192;
-const O_NOFOLLOW: i32 = 0o400000;
-const O_CLOEXEC: i32 = 0o2000000;
 
 /// The effective user id the gateway runs as.
 pub fn effective_user() -> u32 {
@@ -64,7 +62,7 @@ fn read_store(home: &Path, path: &Path) -> Result<BTreeMap<String, String>, Stri
     if !metadata.is_dir() || metadata.uid() != user || metadata.mode() & 0o022 != 0 {
         return Err("the gateway home is not a directory the gateway's user owns and only it can write".into());
     }
-    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW | O_CLOEXEC).open(path).map_err(|error| error.to_string())?;
+    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path).map_err(|error| error.to_string())?;
     let info = file.metadata().map_err(|error| error.to_string())?;
     if !info.is_file() {
         return Err("it is not a regular file".into());
