@@ -661,6 +661,7 @@ prismpath/kernel/policy_source.py
 prismpath/kernel/ppt_compile.py
 prismpath/kernel/predicates.py
 prismpath/kinds_builtin.py
+prismpath/tree_modules.py
 prismpath/ledgers/__init__.py
 prismpath/ledgers/audit_log.py
 prismpath/ledgers/checkpoint.py
@@ -1194,6 +1195,7 @@ prismpath/tests/test_distribution_table_compare.py
 prismpath/tests/test_distribution_trace.py
 prismpath/tests/test_distribution_verify.py
 prismpath/tests/test_distribution_widening.py
+prismpath/tests/test_tree_modules.py
 prismpath/tests/test_divergence_structure.py
 prismpath/tests/test_divergences_rows.py
 prismpath/tests/test_distribution_write_order.py
