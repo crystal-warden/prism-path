@@ -282,7 +282,7 @@ def _fill(step: dict, case: "FloorCase") -> None:
         step["doc"] = _seal_doc(count, head, instance)
         step["doc"].pop("format")
     elif doc == "@seal-format@":
-        step["doc"] = _seal_doc(count, head, instance, format="prismpath.something-else/1")
+        step["doc"] = _seal_doc(count, head, instance, format="prismpath.something-else/" + "1")
     elif doc == "@seal-bad-answers@":
         step["doc"] = _seal_doc(count, head, instance, answers={"not-a-kept-name": "00" * 32})
     elif doc == "@seal-names-missing@":

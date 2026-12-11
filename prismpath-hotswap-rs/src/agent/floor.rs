@@ -44,7 +44,9 @@ use super::answer::{self, pre_tool_use};
 use super::follower::{self, ceiling_names, held_floor, install_dir, read_committed_release};
 use super::home::agent_domain;
 use super::hook::{verdict_value, Options, SandboxMode};
+use super::evaluate::{zones_of_setting, ZoneSetting};
 use super::search::{link_out_of, searched_directory};
+use super::zones::{SharedInformationPoint, Terms};
 use super::session::AgentFold;
 use crate::core_image::{target_decision, Decision as CoreDecision, DecisionKind, Policy, Verdict};
 use crate::dist::install::Rate;
@@ -654,34 +656,38 @@ fn searched_reading(input: &Value, call: &Value, workspace: &str, reading: Readi
     }
 }
 
-fn source_of(fixed: &mut Option<FixedInformationPoint>) -> ZoneSource<'_> {
-    match fixed.as_mut() {
-        Some(information_point) => ZoneSource::InformationPoint(information_point as &mut dyn InformationPoint),
-        None => ZoneSource::NoneDeclared,
+fn source_of<'a>(fixed: &'a mut Option<FixedInformationPoint>, shared: &'a mut Option<SharedInformationPoint>) -> ZoneSource<'a> {
+    match (fixed.as_mut(), shared.as_mut()) {
+        (Some(information_point), _) => ZoneSource::InformationPoint(information_point as &mut dyn InformationPoint),
+        (None, Some(information_point)) => ZoneSource::InformationPoint(information_point as &mut dyn InformationPoint),
+        (None, None) => ZoneSource::NoneDeclared,
     }
 }
 
 /// The call read as the release reads it, with `zone_reach` and the one zone name the call reaches beside it
 /// (`classifier.zone_of`), which the floor's rules test (AF1).
-fn floor_reading(input: &Value, home: &Path, options: &Options, release_decides: bool) -> Result<Map<String, Value>, FloorFailure> {
+fn floor_reading(input: &Value, home: &Path, options: &Options, image: Option<&[u8]>, release_decides: bool) -> Result<Map<String, Value>, FloorFailure> {
     let environment = &options.environment;
     let workspace = workspace_for(input, environment.project_dir.as_deref(), &environment.working_directory);
     let config = DiskConfig::for_workspace(&bytes_of(&workspace), &bytes_of(&environment.user_home()), Some(&bytes_of(&home.to_string_lossy())), &options.hook_code);
-    let mut fixed = if !release_decides {
-        Some(FixedInformationPoint::answering("unknown"))
-    } else {
-        match &options.zone {
-            super::evaluate::ZoneSetting::Fixed(answer) => Some(FixedInformationPoint::answering(answer)),
-            super::evaluate::ZoneSetting::FromHome => (home.join("zones.json").exists() || home.join("zones.attestation.json").exists()).then(|| FixedInformationPoint::answering("unknown")),
-        }
+    // the release's own zone reading (`ZoneSetting::FromHomeWith` and the zone file), so one code path reads zones; when no
+    // release decides, no zone can be read and every path reads unknown
+    let mut fixed = match (&options.zone, release_decides) {
+        (_, false) => Some(FixedInformationPoint::answering("unknown")),
+        (ZoneSetting::Fixed(answer), true) => Some(FixedInformationPoint::answering(answer)),
+        _ => None,
     };
-    let mut reader = DiskReader::new(config, source_of(&mut fixed));
+    let mut shared = match (image, release_decides) {
+        (Some(image), true) => zones_of_setting(&options.zone, home, image, &workspace, &Terms::default()),
+        _ => None,
+    };
+    let mut reader = DiskReader::new(config, source_of(&mut fixed, &mut shared));
     let hooked = hook_call(input, environment.project_dir.as_deref(), &environment.working_directory, &mut reader);
     let classifier_config = Config { allowed_remotes: Vec::new(), allowed_hosts: Vec::new(), zones: reader.zones() };
     let read = hook_reading(input, &hooked, &classifier_config, &mut reader);
     let read = searched_reading(input, &hooked.call, &hooked.workspace, read, &classifier_config, &mut reader);
     drop(reader);
-    let mut source = source_of(&mut fixed);
+    let mut source = source_of(&mut fixed, &mut shared);
     let (reach, name) = zone::zone_of(&hooked.call, &read, &mut source);
     let Value::Object(mut reading) = read.to_value() else { return Err(failure("a reading is not an object")) };
     reading.insert("zone_reach".to_string(), json!(reach));
@@ -735,13 +741,13 @@ fn as_decision(decision: &CoreDecision) -> crate::governor::Decision {
 pub fn floor_hook(home: &Path, data: &Map<String, Value>, session: &str, options: &Options, now: i64) -> Result<Step, FloorFailure> {
     let shell = data.get("tool_name").and_then(Value::as_str) == Some("Bash");
     if shell && options.sandbox == SandboxMode::Platform && cfg!(target_os = "linux") {
-        // the sandbox of a shell command, its zone hold and its profile are built by the Python hook, so the release
-        // decides this call and refuses it the same way; the floor is not asked, so no receipt of its says otherwise
+        // the sandbox of the floor's answer (a profile of the release and the floor together) is built by the Python hook, so the release
+        // decides this call and sandboxes it by the release alone; the floor is not asked, so no receipt of its says otherwise
         return Ok(Step::Release(None));
     }
     let in_force = follower::load_distributed(home, now).ok().map(|(policy, _committed)| policy);
     let input = Value::Object(data.clone());
-    let reading = floor_reading(&input, home, options, in_force.is_some())?;
+    let reading = floor_reading(&input, home, options, in_force.as_ref().map(|policy| policy.image.as_slice()), in_force.is_some())?;
     let tool = reading.get("tool").and_then(Value::as_str).map(str::to_string);
     let asked = ask_home_floor(home, &reading, now, session, tool.as_deref())?;
     let asked = match asked {

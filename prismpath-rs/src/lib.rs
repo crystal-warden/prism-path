@@ -18,6 +18,7 @@ pub mod engine;
 pub mod field_definitions;
 pub mod level_m;
 pub mod parser;
+pub mod partial;
 pub mod reach;
 pub mod reading;
 pub mod value;

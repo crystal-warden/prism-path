@@ -148,9 +148,7 @@ prismpath-hotswap-rs/src/dist/mod.rs | name | dist:too-large | the Rust enforcem
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:trust-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:unknown-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:widening-unsigned | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | fleet:state-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | packing:unknown-profile | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | spiral:sidecar-hash-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -181,7 +179,6 @@ prismpath-hotswap-rs/src/lib.rs | name | sig:missing | the Rust enforcement poin
 prismpath-hotswap-rs/src/lib.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/lib.rs | name | spiral:sidecar-hash-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/lib.rs | name | spiral:sidecar-missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/sandbox/hook.rs | name | agent:sandbox-unavailable | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
 prismpath-hw/fleet/uno_checks.py | name | sig:invalid | a hardware mesh or fleet module that names the cause its refusal carries
 prismpath-hw/mesh/mesh_checks.py | name | dist:expired | a hardware mesh or fleet module that names the cause its refusal carries
 prismpath-hw/mesh/mesh_checks.py | name | dist:held | a hardware mesh or fleet module that names the cause its refusal carries
@@ -463,3 +460,10 @@ prismpath/telemetry/receipts.py | name | wire:no-terminator | a telemetry codec 
 prismpath/telemetry/replay.py | name | replay-duplicate | a telemetry codec or corpus module that names the cause it reports
 prismpath/telemetry/replay.py | name | replay-stale | a telemetry codec or corpus module that names the cause it reports
 prismpath/telemetry/wire.py | name | wire:codebook-mismatch | a telemetry codec or corpus module that names the cause it reports
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | image:sha256-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | packing:unknown-profile | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | policy:out-of-domain | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath/portable/delay_corpus.py | name | dist:not-staged | the corpus generator spells the cause its recorded case expects
+prismpath/portable/delay_corpus.py | name | dist:seq-replay | the corpus generator spells the cause its recorded case expects
+prismpath/portable/gen_floor_trail_fixtures.py | name | envelope:bad | the corpus generator spells the cause its recorded case expects

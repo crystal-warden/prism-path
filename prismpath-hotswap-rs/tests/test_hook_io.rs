@@ -13,6 +13,8 @@
 mod common;
 #[path = "common/agent_support.rs"]
 mod support;
+#[path = "common/zone_support.rs"]
+mod zone_support;
 
 use serde_json::Value;
 use support::{corpus, Arena};
@@ -34,7 +36,10 @@ fn run_starter(starter: &str) -> (usize, Vec<String>) {
     let mut run = 0;
     let mut disagreements = Vec::new();
     for case in corpus["cases"].as_array().unwrap() {
-        let got = arena.run_one(starter, &case["stdin"], &case["environment"], case["zone"].as_str(), (0, 0));
+        let got = match case.get("zone_home") {
+            Some(recipe) => zone_support::run_in_zone_home(&arena, starter, recipe, &case["stdin"], &case["environment"], (0, 0)),
+            None => arena.run_one(starter, &case["stdin"], &case["environment"], case["zone"].as_str(), (0, 0)),
+        };
         let expected = &case["results"][starter];
         run += 1;
         if &got != expected {
@@ -47,7 +52,12 @@ fn run_starter(starter: &str) -> (usize, Vec<String>) {
         let (mut seen_journal, mut seen_outcomes) = (0, 0);
         for (step, input) in sequence["inputs"].as_array().unwrap().iter().enumerate() {
             let zone = input["zone"].as_str();
-            let got = arena.run_one(starter, input, &Value::Object(Default::default()), zone, (seen_journal, seen_outcomes));
+            let empty = Value::Object(Default::default());
+            let environment = input.get("environment").unwrap_or(&empty);
+            let got = match input.get("zone_home") {
+                Some(recipe) => zone_support::run_in_zone_home(&arena, starter, recipe, input, environment, (seen_journal, seen_outcomes)),
+                None => arena.run_one(starter, input, environment, zone, (seen_journal, seen_outcomes)),
+            };
             let (journal, outcomes) = arena.journal_of(starter, session);
             (seen_journal, seen_outcomes) = (journal.len(), outcomes.len());
             let expected = &sequence["results"][starter][step];
@@ -89,6 +99,6 @@ fn the_session_starter_answers_every_input_as_python_did() {
 #[test]
 fn the_corpus_holds_the_cases_the_proof_counts() {
     let corpus = corpus();
-    assert_eq!(corpus["cases"].as_array().unwrap().len(), 483);
-    assert_eq!(corpus["sequences"].as_array().unwrap().len(), 5);
+    assert_eq!(corpus["cases"].as_array().unwrap().len(), 619);
+    assert_eq!(corpus["sequences"].as_array().unwrap().len(), 6);
 }

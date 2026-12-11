@@ -26,6 +26,9 @@ exact standard output text, the exit code and the lines the hook left in the ses
              UTF-8), `environment` (CLAUDE_PROJECT_DIR when set) and, for the recorded zone cases, `zone`, the answer
              of a fixed zone information point (a real zone answer needs Context Cloud). `results` maps a starter to
              `{"stdout", "exit_code", "journal", "outcomes"}`.
+  zone_home  a case may carry `zone_home`, a home with a zone file written from data (`zone_homes.py`) and a scripted
+             stand in for the Context Cloud adapter, and `environment` then names the Context Cloud program stub or
+             gives an empty PATH. The Rust tests write the same home from the same recipe.
   sequences  one session under each starter, step by step, for what depends on the calls before it: the session
              starter's counters, an outcome bound to the receipt of an earlier call, an outcome with nothing to bind
              to, and the end of the session. A step may carry `zone`, the fixed zone answer for that call alone, and
@@ -71,6 +74,8 @@ from prismpath.agent.policy import STARTERS, starter_path  # noqa: E402
 from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.ledgers import run_store  # noqa: E402
 from prismpath.portable import gen_hook_io_followers as followers  # noqa: E402
+from prismpath.portable import gen_hook_io_zones as zones  # noqa: E402
+from prismpath.portable import zone_homes  # noqa: E402
 
 OUT = HERE / "conformance" / "hook_io.json"
 FIXTURES = HERE.parent / "tests" / "fixtures"
@@ -431,6 +436,23 @@ def session_input(session: str, tool_name: str, tool_input: Dict[str, Any], tool
     return {"json": hook_input(session, tool_name, tool_input, WORKSPACE_TOKEN, event, tool_use_id, **extra)}
 
 
+def zone_sequence() -> Dict[str, Any]:
+    """A session in a zone home: the session starter counts the protected changes and the shell runs it sees."""
+    session = "sequence-zone-home"
+    recipe, environment = zones.zone_recipes()["reaches"]
+
+    def step(tool_name: str, tool_input: Dict[str, Any], tool_use_id: str) -> Dict[str, Any]:
+        return {**session_input(session, tool_name, tool_input, tool_use_id), "zone_home": recipe, "environment": environment}
+
+    return {"name": session, "steps": [
+        step("Write", {"file_path": "README.md", "content": "x"}, "toolu_clear"),
+        step("Write", {"file_path": "src/app.py", "content": "x"}, "toolu_protected"),
+        step("Write", {"file_path": "README.md", "content": "y"}, "toolu_after"),
+        step("Bash", {"command": "rm src/app.py"}, "toolu_rm"),
+        step("Bash", {"command": "git add ."}, "toolu_add"),
+        step("Bash", {"command": "git push origin main"}, "toolu_push")]}
+
+
 def sequence_definitions() -> List[Dict[str, Any]]:
     """Each sequence is one session, in order. A step names the starter policies it is run under."""
     def calls(session: str, count: int, tool_name: str, make_input) -> List[Dict[str, Any]]:
@@ -474,6 +496,7 @@ def sequence_definitions() -> List[Dict[str, Any]]:
         session_input(session, "Read", {"file_path": "README.md"}, "toolu_first"),
         {"json": {"session_id": session, "hook_event_name": "SessionEnd", "reason": "other"}},
         session_input(session, "Read", {"file_path": "README.md"}, "toolu_after")]})
+    sequences.append(zone_sequence())
     return sequences
 
 
@@ -788,20 +811,23 @@ def policy_table() -> Dict[str, Dict[str, str]]:
 def generate() -> Dict[str, Any]:
     arena = Arena()
     try:
-        cases = recorded_cases() + generated_cases()
+        cases = recorded_cases() + generated_cases() + zones.zone_home_cases(hook_input)
         with no_sandbox():
             for case in cases:
                 with fixed_zone_answer(case.get("zone")):
-                    case["results"] = {starter: record_result(arena, starter, case["stdin"], case["environment"])
-                                       for starter in STARTER_ORDER}
+                    case["results"] = {}
+                    for starter in STARTER_ORDER:
+                        with zone_homes.installed(arena, starter, case.get("zone_home")):
+                            case["results"][starter] = record_result(arena, starter, case["stdin"], case["environment"])
             sequences = []
             for definition in sequence_definitions():
                 runs = {}
                 for starter in STARTER_ORDER:
                     steps, seen_journal, seen_outcomes = [], 0, 0
                     for step in definition["steps"]:
-                        with fixed_zone_answer(step.get("zone")):
-                            result = record_result(arena, starter, step, {}, (seen_journal, seen_outcomes))
+                        with fixed_zone_answer(step.get("zone")), zone_homes.installed(arena, starter, step.get("zone_home")):
+                            result = record_result(arena, starter, step, step.get("environment", {}),
+                                                   (seen_journal, seen_outcomes))
                         full = journal_of(arena.homes[starter] / ".config" / "prismpath" / "agent", definition["name"])
                         seen_journal, seen_outcomes = len(full[0]), len(full[1])
                         steps.append(result)
