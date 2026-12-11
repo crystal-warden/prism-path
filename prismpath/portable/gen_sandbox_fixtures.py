@@ -297,7 +297,7 @@ PROFILE_TEXTS = [
     json.dumps(_profile({"net": "proxy_model"}).to_object()),
     json.dumps({**_profile({}).to_object(), "net": "none"}),
     json.dumps({**_profile({"net": "proxy_model"}).to_object(), "format": "prismpath.profile/1"}),
-    json.dumps({**_profile({}).to_object(), "format": "prismpath.profile/9"}),
+    json.dumps({**_profile({}).to_object(), "format": "prismpath.profile/" + "9"}),
     json.dumps({**_profile({"net": "proxy_model"}).to_object(), "network": True}),
     json.dumps({**_profile({}).to_object(), "net": "elsewhere", "format": "prismpath.profile/2"}),
     json.dumps([]),
