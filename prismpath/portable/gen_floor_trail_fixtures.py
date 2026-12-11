@@ -318,20 +318,17 @@ def trail_events():
 def _build_log(work: Path, events, key, sign: bool, checkpoint_at=(), base=BASE_US, step_us=1_500_000):
     """Write `events` to run.audit.jsonl in `work`, signing after every append when `sign`, and a checkpoint after
     each count in `checkpoint_at`."""
-    from prismpath.ledgers import audit_log, root_statement
-    old = (audit_log._now_us, root_statement.now_us)
+    from unittest import mock
+    from prismpath.ledgers import audit_log
     state = {"now": base}
-    audit_log._now_us = lambda: state["now"]
-    root_statement.now_us = lambda: state["now"]
-    try:
+    # the audit log and the root signer both read the wall clock through time.time_ns
+    with mock.patch("time.time_ns", lambda: state["now"] * 1000):
         log = audit_log.AuditLog(str(work / "run.audit.jsonl"), instance_key=key, sign_appends=sign)
         for index, (actor, action, data) in enumerate(events):
             state["now"] = base + index * step_us
             log.append(actor, action, data)
             if index + 1 in checkpoint_at:
                 log.checkpoint("checkpoint")
-    finally:
-        audit_log._now_us, root_statement.now_us = old
     return log
 
 
@@ -451,8 +448,28 @@ def build_bundles(work_root: Path) -> list:
                                  ("not_a_bundle_at_all", {"hello": "world"}, [])):
         result = trail.check_bundle(bundle, pinned or None)
         cases.append({"name": name, "bundle": bundle, "pinned": [item.hex() for item in pinned],
-                      "expect": {"result": result, "text": trail._bundle_text(result)}})
+                      "expect": {"result": result, "text": _bundle_text(work, bundle, pinned)}})
     return cases
+
+
+def _bundle_text(work: Path, bundle: dict, pinned) -> str:
+    """The text `prismpath trail --verify-bundle` prints, through the command and not a private helper."""
+    import argparse
+    import contextlib
+    import io
+    from prismpath import trail
+    (work / "bundle.json").write_text(json.dumps(bundle), encoding="utf-8")
+    pub_files = []
+    for index, raw in enumerate(pinned):
+        (work / f"pinned{index}.pub").write_bytes(raw)
+        pub_files.append(str(work / f"pinned{index}.pub"))
+    args = argparse.Namespace(pub=pub_files, verify_bundle=str(work / "bundle.json"), audit_log=None, since=None,
+                              last=None, statements=None, receipt=None, bundle_out=None, anchor_dir=None, label="v1",
+                              json=False)
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        trail.trail_cmd(args)
+    return captured.getvalue().rstrip("\n")
 
 
 def since_cases() -> list:
