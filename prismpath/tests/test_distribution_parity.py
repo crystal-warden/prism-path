@@ -157,7 +157,8 @@ def test_the_rust_core_evidence_verifier_takes_a_stream_homes_run(tmp_path, monk
     key and the committed release's signature block, verifies in the Rust core evidence example against the anchor and
     the instance key, and a run whose attestation another key signed, sealed again whole with the instance key, does
     not."""
-    from prismpath.tests import test_core_evidence as CORE
+    CORE = pytest.importorskip("prismpath.tests.test_core_evidence", exc_type=ImportError,
+                               reason="the core evidence differential tests stay with formal/diff, which this tree does not carry")
     from prismpath.tests.test_distribution_state_integrity_agent import _hook, _release_home
     CORE._oracle()                              # the Rust verifier replays through the Lean oracle, as its own tests do
     rust = CORE._rust_example()
@@ -181,7 +182,8 @@ def test_the_rust_core_evidence_verifier_takes_a_stream_homes_floor_run(tmp_path
     home with the floor's install statement as its attestation, verifies in the Rust core evidence example, and a copy
     whose statement the authority key signed, sealed again whole with the instance key, does not."""
     from prismpath.agent import commands
-    from prismpath.tests import test_core_evidence as CORE
+    CORE = pytest.importorskip("prismpath.tests.test_core_evidence", exc_type=ImportError,
+                               reason="the core evidence differential tests stay with formal/diff, which this tree does not carry")
     from prismpath.tests.test_distribution_agent_home import _floor_home
     from prismpath.tests.test_distribution_state_integrity_agent import _hook, forge_attestation
     CORE._oracle()
