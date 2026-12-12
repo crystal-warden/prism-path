@@ -910,12 +910,10 @@ class _Reader:
                     and type(leaf).__name__ not in RULES:
                 r.unsupported.append(type(leaf).__name__)
         if rule == "inert":
-            if isinstance(child, ast.Constant) and isinstance(child.value, str):
-                if child.value:                                      # CPython 3.12 before 3.12.4 puts an empty text in an f string's format spec
-                    r.texts.append(child.value)
-            elif isinstance(child, ast.Constant) and isinstance(child.value, bytes):
-                if child.value:
-                    r.texts.append(child.value.decode("latin-1"))
+            if isinstance(child, ast.Constant) and isinstance(child.value, str) and child.value:   # CPython 3.12 before
+                r.texts.append(child.value)                    # 3.12.4 puts an empty text, which spells no name, in an f string's spec
+            elif isinstance(child, ast.Constant) and isinstance(child.value, bytes) and child.value:
+                r.texts.append(child.value.decode("latin-1"))
             elif isinstance(child, ast.keyword) and child.arg is None:
                 r.constructs.append("**")
             return
