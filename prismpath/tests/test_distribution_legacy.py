@@ -196,6 +196,8 @@ def test_case_102_an_older_pack_is_swapped_with_a_legacy_form_event(tmp_path, ke
 
 def test_case_102_the_xdp_preloader_reads_an_older_pack_with_a_legacy_form_event(tmp_path, keys):
     """case_102: L3, the XDP preloader reads the edge's older pack and logs `legacy_form`."""
+    if not (ROOT / "prismpath-ebpf" / "net_swap.py").is_file():
+        pytest.skip("the XDP preloader is in prismpath-ebpf, which this tree does not carry")
     sys.path.insert(0, str(ROOT / "prismpath-ebpf"))
     try:
         import net_swap as ns
