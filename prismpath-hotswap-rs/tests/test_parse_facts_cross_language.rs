@@ -25,8 +25,8 @@ use support::{apply_patch, compared, reading_of};
 const SEED: u64 = 20_261_213;
 const PER_FILE: u64 = 14;
 
-/// The repository's own Python files the edits are made to, and a few of the standard library's.
-fn files(repo: &Path) -> Vec<PathBuf> {
+/// The repository's own Python files the edits are made to, and a few of the standard library of the Python that runs the probe.
+fn files(repo: &Path, stdlib: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for directory in ["prismpath/information", "prismpath/kernel", "prismpath/agent", "prismpath/reading", "prismpath/onion", "prismpath/distribution"] {
         let mut names: Vec<PathBuf> = std::fs::read_dir(repo.join(directory)).map(|entries| entries.filter_map(Result::ok).map(|entry| entry.path()).collect()).unwrap_or_default();
@@ -35,7 +35,7 @@ fn files(repo: &Path) -> Vec<PathBuf> {
         found.extend(names.into_iter().take(4));
     }
     for name in ["textwrap.py", "argparse.py", "dataclasses.py", "shlex.py", "string.py", "fractions.py"] {
-        let path = PathBuf::from("/usr/lib/python3.12").join(name);
+        let path = stdlib.join(name);
         if path.is_file() {
             found.push(path);
         }
@@ -66,7 +66,9 @@ fn both_information_points_read_every_generated_edit_alike() {
     let repo = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
     let Some(python) = common::python_for_cross_language(&repo, "the Python parse information point") else { return };
     let scratch = common::Scratch::new("parse_facts");
-    let listed = files(Path::new(&repo));
+    let stdlib = std::process::Command::new(&python).args(["-I", "-c", "import sysconfig; print(sysconfig.get_paths()['stdlib'])"]).output().expect("ask Python for its standard library");
+    let listed = files(Path::new(&repo), Path::new(String::from_utf8_lossy(&stdlib.stdout).trim()));
+    assert_eq!(listed.len(), 30, "the edits are made to 24 repository files and 6 of the standard library's, found {listed:?}");
     let answer = probe(&python, &repo, &scratch, &listed);
     let sources = answer["sources"].as_array().unwrap();
     let cases = answer["generated"].as_array().unwrap();
