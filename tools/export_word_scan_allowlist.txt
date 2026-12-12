@@ -56,3 +56,7 @@ prismpath/tests/test_sandbox_net.py | private-address | an address in the range 
 prismpath/tests/test_zone_files_held.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
 prismpath/workers/connector.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
 pyproject.toml | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath-hotswap-rs/tests/test_divergence_holds.rs | home-path | a made up home in a test of how the user's home is named
+prismpath/portable/gateway_corpus_identity.py | private-address | the made up upstream address of the gateway corpus
+prismpath/portable/conformance/gateway.json | private-address | the made up upstream address of the gateway corpus
+prismpath-hotswap-rs/tests/fixtures/gateway.json | private-address | the made up upstream address of the gateway corpus, the crate copy
