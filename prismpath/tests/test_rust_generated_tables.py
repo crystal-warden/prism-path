@@ -15,11 +15,14 @@ import pytest
 
 from prismpath.tests._repo import repo_file
 
-GENERATORS = ("gen_identifier_chars_rs.py", "gen_parsefacts_rs.py")
+# Each generator and the Rust file it writes, which only a repository checkout holds (the wheel ships no crate source).
+GENERATORS = {"gen_identifier_chars_rs.py": ("prismpath-hotswap-rs", "src", "agent", "contextcloud", "pyast", "identifier_tables.rs"),
+              "gen_parsefacts_rs.py": ("prismpath-hotswap-rs", "src", "agent", "parsefacts", "tables.rs")}
 
 
 @pytest.mark.parametrize("generator", GENERATORS)
 def test_the_rust_table_is_what_its_python_source_says(generator):
+    repo_file(*GENERATORS[generator])
     script = repo_file("prismpath", "portable", generator)
     done = subprocess.run([sys.executable, str(script), "--check"], capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr

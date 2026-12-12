@@ -385,7 +385,7 @@ def behaviour_preserving(old: str, new: str) -> Tuple[bool, str]:
     try:
         old_tree, new_tree = ast.parse(old), ast.parse(new)
     except (SyntaxError, ValueError, RecursionError) as exc:
-        return False, f"a version does not parse: {type(exc).__name__}"
+        return False, f"a version does not parse: {'SyntaxError' if isinstance(exc, ValueError) else type(exc).__name__}"  # before 3.12 a null byte raised ValueError
     try:
         ow, om = _markers(old_tree)
         nw, nm = _markers(new_tree)
