@@ -63,12 +63,20 @@ def _normal(request, answer, root):
     return disk_answers.canonical_controls(answer) if request["op"] == "controls" else answer
 
 
+def _pinned_unicode_version():
+    tables = REPO / "prismpath-rs" / "src" / "unicode_tables" / "mod.rs"
+    match = re.search(r"Unicode (\d+\.\d+\.\d+)\)", tables.read_text(encoding="utf-8")) if tables.is_file() else None
+    return match.group(1) if match else None
+
+
 @pytest.mark.cross_language
 def test_the_disk_corpus_is_copied_into_the_crate():
     assert (REPO / "prismpath-rs" / "tests" / "fixtures" / "disk.json").read_bytes() == CORPUS.read_bytes()
 
 
 @pytest.mark.cross_language
+@pytest.mark.skipif(_pinned_unicode_version() not in (None, unicodedata.unidata_version),
+                    reason="the tables are pinned to another Unicode version than this Python's, whose re module folds otherwise")
 def test_the_unicode_tables_are_what_the_generator_writes_now():
     spec = importlib.util.spec_from_file_location("gen_unicode_rs", PORTABLE / "gen_unicode_rs.py")
     module = importlib.util.module_from_spec(spec)
@@ -265,12 +273,6 @@ def test_rust_skips_a_directory_it_cannot_read_as_python_does(rust_disk, tmp_pat
     finally:
         locked.chmod(0o755)
     assert python == rust
-
-
-def _pinned_unicode_version():
-    tables = REPO / "prismpath-rs" / "src" / "unicode_tables" / "mod.rs"
-    match = re.search(r"Unicode (\d+\.\d+\.\d+)\)", tables.read_text(encoding="utf-8")) if tables.is_file() else None
-    return match.group(1) if match else None
 
 
 @pytest.mark.cross_language
