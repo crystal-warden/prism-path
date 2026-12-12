@@ -20,7 +20,6 @@ import pytest
 from prismpath import canon
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.ledgers.ledger_airgap import verify_manifest
-from prismpath.portable import gen_guard_conformance as guard_corpus
 from prismpath.portable import gen_safety_conformance as safety_corpus
 from prismpath.safety.guard import compose, parse_policy
 from prismpath.safety.guard_ledger import VERDICT_ACTION, attest_verdicts, verdict_recorder
@@ -90,6 +89,8 @@ def _same(committed, now, where="$"):
 
 @OTHER_UNICODE
 def test_the_guard_corpus_is_what_the_generator_writes_now():
+    # the generator reads the benign corpus, which only the research tree carries
+    guard_corpus = pytest.importorskip("prismpath.portable.gen_guard_conformance", exc_type=ImportError)
     committed = (CONFORMANCE / "guard.json").read_text(encoding="utf-8")
     now = guard_corpus.corpus_text()
     if committed != now:   # run python -m prismpath.portable.gen_guard_conformance and review the diff

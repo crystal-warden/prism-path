@@ -120,7 +120,7 @@ EXCLUDE_PREFIXES = [
     "ROADMAP.md", "METHODOLOGY.md", "README.md", "pyproject.toml", "MANIFEST.in",
     ".github/workflows/",      # CI is the overlay's
     # tests whose subject is held above
-    "prismpath/tests/test_research_only.py", "prismpath/tests/conftest.py",   # the conftest only skips what research can't run as the product does
+    "prismpath/tests/test_research_only.py",
     "prismpath/tests/test_capability_audit.py",     # reads the JavaScript kernel
     "prismpath/tests/test_benchmark.py", "prismpath/tests/test_comparison.py",
     "prismpath/tests/test_comparisons_", "prismpath/tests/test_glue_opa_", "prismpath/tests/test_gate_zero_kappa.py",

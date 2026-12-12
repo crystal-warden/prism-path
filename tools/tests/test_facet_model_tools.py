@@ -6,11 +6,15 @@ import json
 import random
 from pathlib import Path
 
+import pytest
+
 from tools.facet_model_tools import FacetServer, Policy
 
 ROOT = Path(__file__).resolve().parents[2]
 FUSION = ROOT / "adapters/fusion/flows/fusion_triage.md"
 INPUT = ROOT / "prismpath-hw/demo/flows/demo_input.md"
+if not (FUSION.is_file() and INPUT.is_file()):
+    pytest.skip("the fusion and demo flows are only in the research tree", allow_module_level=True)
 
 
 def _setup():
