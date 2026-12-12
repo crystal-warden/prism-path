@@ -289,6 +289,7 @@ impl ContextCloudInformationPoint {
             return answers;
         }
         let asked: Vec<(String, Direction)> = pending.iter().cloned().collect();
+        let budget = if Path::new(&self.real_executable).is_file() { budget } else { Duration::from_secs(30) }; // a missing program fails at once, never late
         let (received, timed_out) = self.ask_side_by_side(pending, started + budget, self.contract_text.clone());
         answers.extend(received);
         if timed_out {
