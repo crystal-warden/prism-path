@@ -385,7 +385,7 @@ def behaviour_preserving(old: str, new: str) -> Tuple[bool, str]:
     try:
         old_tree, new_tree = ast.parse(old), ast.parse(new)
     except (SyntaxError, ValueError, RecursionError) as exc:
-        return False, f"a version does not parse: {type(exc).__name__}"
+        return False, f"a version does not parse: {'SyntaxError' if isinstance(exc, ValueError) else type(exc).__name__}"  # before 3.12 a null byte raised ValueError
     try:
         ow, om = _markers(old_tree)
         nw, nm = _markers(new_tree)
@@ -415,6 +415,9 @@ class ParseFacts:
                 "behaviour_preserving": "the edit changes no behaviour of the file it edits, decided from the file's text alone"}
     entered = {"edit_kind": 3, "behaviour_preserving": 3}
     control_paths: Tuple[str, ...] = ()
+    # what the hook lets one edit take before the point reads its restrictive values. It is long, so that no ordinary file
+    # reads differently on a slow host, and the Rust hook holds the same number (`gen_parsefacts_rs.py` writes it).
+    budget_s = 5.0
 
     def facts(self, change: Change, budget_s: float) -> Evidence:
         started = time.monotonic()

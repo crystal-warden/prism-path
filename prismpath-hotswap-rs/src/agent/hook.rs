@@ -215,7 +215,7 @@ impl CoreImage for AgentImage {
     }
 
     fn decide(&self, image: &[u8], reading: &[u8]) -> Result<Value, String> {
-        let policy = Policy::new(image, super::home::agent_domain()).map_err(|failure| failure.to_string())?;
+        let policy = Policy::new(image, super::home::domain_of(image)).map_err(|failure| failure.to_string())?;
         Ok(verdict_value(&policy.verdict(reading)))
     }
 

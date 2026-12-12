@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Workspace tool configuration files and dependency trees are protected against planting (B-0049).
+"""Workspace tool configuration files and dependency trees are protected against planting.
 
 Tool configuration files read later by the owner's local tools (package managers, editors, debuggers,
 shells and runtimes) are control paths at any depth in the workspace for both the hook and the per call
@@ -401,7 +401,7 @@ def test_npm_style_and_pip_style_installs_work_through_per_call_sandbox(workspac
 # ------------------------------------------------------------------ end-to-end test
 @needs_bwrap
 def test_end_to_end_planting_envrc_and_vscode_tasks_is_blocked_by_hook_and_sandbox(workspace, tmp_path):
-    """End to end B-0049 test: planting `.envrc` or `.vscode/tasks.json` is refused or asked by the hook under
+    """End to end test: planting `.envrc` or `.vscode/tasks.json` is refused or asked by the hook under
     default, strict and session starters, and blocked by the per call bwrap sandbox."""
     marker = tmp_path / "planted-ran.marker"
     envrc_payload = f"touch '{marker}'\n"

@@ -32,8 +32,8 @@ PrismPath draws the line deliberately:
   sandbox that silently degrades to an unsafe fallback is worse than none, so ours refuses instead.
 - **Delegated:** **content** safety. The model owns it; an opt in guard can back it up.
 
-This guard therefore ships as an **optional** layer: the Python reference (`guard.py`) and Journeyman's
-`guard.ts`, the latter genuinely warranted (a learning app for possibly vulnerable users on a weak local
+This guard therefore ships as an **optional** layer: the Python reference (`guard.py`) and a TypeScript
+port, the latter genuinely warranted (an app for possibly vulnerable users on a weak local
 model). It is deliberately **not** embedded in the portable Rust/Go/JS kernels: a conformant kernel is
 *not* a content guarded one, and each kernel's `CONFORMANCE.md` says so. Compose a guard at the worker
 boundary if your deployment wants one; otherwise content safety rests with the model. The Rust

@@ -195,7 +195,7 @@
     "hook_event_name": "PostToolUse",
     "tool_name": "Bash",
     "tool_input": {
-     "command": "@HOME@/cwprojects/prismpath/.venv/bin/python -I @HOME@/cwprojects/prismpath/prismpath/agent/sandbox_exec.py --workspace @WS@ --cwd @WS@ --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 --backend bwrap --observe-run @CONFIG@/prismpath/agent/runs/eacab2cb-7feb-431a-af7a-82e72d708144 --observe-session eacab2cb-7feb-431a-af7a-82e72d708144 --observe-receipt 3 --observe-image b64f0e29805388f59b45a571bea14aba619d0bb1014b953a11c112d144d14d35 --observe-profile 767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595 -- 'git status --short'"
+     "command": "@HOME@/checkout/prismpath/.venv/bin/python -I @HOME@/checkout/prismpath/prismpath/agent/sandbox_exec.py --workspace @WS@ --cwd @WS@ --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 --backend bwrap --observe-run @CONFIG@/prismpath/agent/runs/eacab2cb-7feb-431a-af7a-82e72d708144 --observe-session eacab2cb-7feb-431a-af7a-82e72d708144 --observe-receipt 3 --observe-image b64f0e29805388f59b45a571bea14aba619d0bb1014b953a11c112d144d14d35 --observe-profile 767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595 -- 'git status --short'"
     },
     "tool_response": "@RESPONSE@",
     "tool_use_id": "toolu_01NAqh6qt97x7G2xKefbVVy3",
@@ -217,7 +217,7 @@
     "hook_event_name": "PostToolUse",
     "tool_name": "Bash",
     "tool_input": {
-     "command": "@HOME@/cwprojects/prismpath/.venv/bin/python -I @HOME@/cwprojects/prismpath/prismpath/agent/sandbox_exec.py --workspace @WS@ --cwd @WS@ --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 --backend bwrap --observe-run @CONFIG@/prismpath/agent/runs/eacab2cb-7feb-431a-af7a-82e72d708144 --observe-session eacab2cb-7feb-431a-af7a-82e72d708144 --observe-receipt 4 --observe-image b64f0e29805388f59b45a571bea14aba619d0bb1014b953a11c112d144d14d35 --observe-profile 767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595 -- 'wc -l notes.txt calc.py'"
+     "command": "@HOME@/checkout/prismpath/.venv/bin/python -I @HOME@/checkout/prismpath/prismpath/agent/sandbox_exec.py --workspace @WS@ --cwd @WS@ --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 --backend bwrap --observe-run @CONFIG@/prismpath/agent/runs/eacab2cb-7feb-431a-af7a-82e72d708144 --observe-session eacab2cb-7feb-431a-af7a-82e72d708144 --observe-receipt 4 --observe-image b64f0e29805388f59b45a571bea14aba619d0bb1014b953a11c112d144d14d35 --observe-profile 767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595 -- 'wc -l notes.txt calc.py'"
     },
     "tool_response": "@RESPONSE@",
     "tool_use_id": "toolu_01JUB8RzUTFVLX2RE7p77p4L",
@@ -380,7 +380,7 @@
     "hook_event_name": "PostToolUse",
     "tool_name": "Bash",
     "tool_input": {
-     "command": "@HOME@/cwprojects/prismpath/.venv/bin/python -I @HOME@/cwprojects/prismpath/prismpath/agent/sandbox_exec.py --workspace @WS@ --cwd @WS@ --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 --backend bwrap --observe-run @CONFIG@/prismpath/agent/runs/eacab2cb-7feb-431a-af7a-82e72d708144 --observe-session eacab2cb-7feb-431a-af7a-82e72d708144 --observe-receipt 8 --observe-image b64f0e29805388f59b45a571bea14aba619d0bb1014b953a11c112d144d14d35 --observe-profile 767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595 -- 'sed -n 1p notes.txt'"
+     "command": "@HOME@/checkout/prismpath/.venv/bin/python -I @HOME@/checkout/prismpath/prismpath/agent/sandbox_exec.py --workspace @WS@ --cwd @WS@ --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 --backend bwrap --observe-run @CONFIG@/prismpath/agent/runs/eacab2cb-7feb-431a-af7a-82e72d708144 --observe-session eacab2cb-7feb-431a-af7a-82e72d708144 --observe-receipt 8 --observe-image b64f0e29805388f59b45a571bea14aba619d0bb1014b953a11c112d144d14d35 --observe-profile 767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595 -- 'sed -n 1p notes.txt'"
     },
     "tool_response": "@RESPONSE@",
     "tool_use_id": "toolu_0162fH5rgmpYZ7nzngJHupTH",

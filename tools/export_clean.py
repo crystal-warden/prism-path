@@ -44,6 +44,10 @@ silently. Add it to the manifest to ship it, or to an exclude rule to hold it ba
   * The overlay pyproject.toml takes its `version` from research's pyproject.toml, so the two cannot
     diverge. That one line is the only rewrite.
 
+Before anything is written, `tools/export_word_scan.py` reads every path and every byte that would ship (inside
+gzip, zip and tar files too) for another product's words, personal and machine paths and the maintainer's private
+notes, and fails the export on any hit that `tools/export_word_scan_allowlist.txt` has not reviewed.
+
 Otherwise nothing is rewritten on the way: a file in the tree is a research file byte for byte, or an
 overlay file byte for byte, or one of the two generated records.
 """
@@ -137,6 +141,7 @@ EXCLUDE_PREFIXES = [
     "tools/evidence_check.py", "tools/ledger_lint.py", "tools/run_corpora.py", "tools/fq_redundancy.py", "tools/gen_mission_control_guide.py",
     "tools/gen_rules_reference.py",
     "tools/reproduce.sh",
+    "tools/export_word_scan",  # the word scan and its allowlist: they name the words, so they stay in research
     "tools/dev_build.py",      # writes the dev build marker of a research checkout (spec-policy-distribution.md, D2)
 ]
 EXCLUDE_PREFIXES.append("tools/export_manifest.txt")    # the export's own list of what it ships
@@ -156,7 +161,7 @@ GENERATED = ("PROVENANCE.md", "SHA256SUMS")
 
 ROOT = Path(__file__).resolve().parent.parent    # the source repo, wherever this is run from
 sys.path.insert(0, str(ROOT))
-from tools import provenance  # noqa: E402   the one definition of SHA256SUMS
+from tools import export_word_scan, provenance  # noqa: E402   the word scan; the one definition of SHA256SUMS
 from tools.tree import is_bytecode  # noqa: E402   the one definition of what is not part of a tree
 
 
@@ -270,6 +275,13 @@ def main():
     plan = export_plan(tracked)
     commit = git("rev-parse", "HEAD")
     tree = git("rev-parse", "HEAD^{tree}")
+
+    # The word scan reads the bytes that would be written, before the target is touched, so a leak never
+    # replaces a good product tree.
+    leaks = export_word_scan.check({rel: render(rel, source) for rel, source in plan.items()}, ROOT)
+    if leaks:
+        sys.exit("the export holds words that must not ship (fix the source, or review each into "
+                 + export_word_scan.ALLOWLIST_PATH + "):\n  " + "\n  ".join(leaks))
 
     # wipe only the content of the target, preserving its .git
     if out.exists():

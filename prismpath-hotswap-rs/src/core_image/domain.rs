@@ -295,7 +295,7 @@ fn atoms_of<'a>(when: &'a Doc, out: &mut Vec<&'a Doc>) -> bool {
 /// Whether an atom is true of a value, or None where Python raises (a malformed atom, or a comparison between
 /// kinds). The six comparisons of a `cmp` are all made before the operator picks one, as the reference makes them,
 /// so a comparison that cannot be made fails the atom whatever its operator.
-fn atom_true(atom: &Doc, value: &FieldValue) -> Option<bool> {
+pub fn atom_true(atom: &Doc, value: &FieldValue) -> Option<bool> {
     let parts = items(atom)?;
     match head(atom)? {
         "truthy" => Some(value.truthy()),

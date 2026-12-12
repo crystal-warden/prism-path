@@ -902,7 +902,7 @@ Normatively, as follows.
     reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
     reflection allowlist holds and no production file names an outside name that reaches the file system by a path),
     else it is unchecked. Under a held `test_roots`, Context Cloud's walks drop every test file, which changes only the
-    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06): a review of the held
+    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the design decision of 2026-12-06): a review of the held
     test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
     rests on what it cannot show (that the index is the program, that a module has one name, that its allowlist reads
     no file, and how the program is started), so an edit confined to the test roots reads as any other edit does.
@@ -1027,6 +1027,15 @@ Normatively, as follows.
   engines are weaker. For `tests_pass`, `not_run` sits below both `true` and `false` because an unrun suite rules
   nothing out, while `false` keeps its restrictive position below every other value. Every other evidence field keeps
   its restrictive value below every other value of its domain.
+- **Parse edit kind.** The `parse` information point supplies `edit_kind` and `behaviour_preserving`. The hook asks it once
+  for each call that gives it text, which is a Write, Edit or MultiEdit read into `write_file` whose file is on the disk and
+  ends in `.py`. The point reads the file's text before and after the edit and says whether the edit changes only a
+  comment, a docstring or an annotation and leaves behaviour as it was, or is code. Every other call, a file that is not
+  Python, a text that does not parse, a text over the size the point reads, an edit that cannot be applied to the
+  file and any failure read both fields at their restrictive values, `code` and `false`, which is also what a field reads
+  when nothing supplied it. A policy that declares either field is given both. The Python and Rust hooks ask the
+  point the same way and the hook corpus holds them equal. A text CPython refuses reads the restrictive values in both hooks. A few texts CPython reads and the Rust parser cannot read the
+  same way, so Rust reads the restrictive values where Python may read more (DIVERGENCES.md).
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
   could only repeat them or contradict them. The floor and ceiling per field it was meant to carry bound what a later

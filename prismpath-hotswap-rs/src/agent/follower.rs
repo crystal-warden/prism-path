@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use prismpath_rs::canon2;
 use serde_json::{json, Map, Value};
 
-use super::home::{error, is_distributed, policy_of, AgentError, Checked, KEY_ROLES};
+use super::home::{error, is_distributed, policy_of_classifier_fields, AgentError, Checked, KEY_ROLES};
 use super::manifest::Terms;
 use super::tables::AGENT_DOMAIN_JSON;
 use crate::core_image::Policy;
@@ -298,7 +298,7 @@ pub fn load_distributed(home: &Path, now: i64) -> Result<(Policy, Committed), Ag
         .bodies
         .get(&crate::dist::ArtifactKind::PolicyCore)
         .ok_or_else(|| error("the home's release holds no policy.core"))?;
-    let policy = policy_of(image)?;
+    let policy = policy_of_classifier_fields(image)?;
     Ok((policy, committed))
 }
 

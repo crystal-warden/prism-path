@@ -15,7 +15,7 @@ from prismpath.information import contextcloud, indexstatement
 from prismpath.tests.test_zones import World, _facts, _readings, home, image  # noqa: F401 - fixtures
 
 
-# what Context Cloud stamps today (INDEX_VERSION in contextcloud/journeyman.py of the Context Cloud repository)
+# what Context Cloud stamps today (INDEX_VERSION in the index module of the Context Cloud repository)
 CONTEXT_CLOUD_STAMP = 9
 
 

@@ -37,7 +37,7 @@ KEYS = ("format", "index", "program", "schema")
 MAX_BYTES = 4096
 
 # The SQLite schema behind the index, declared once. Context Cloud stamps its index version with `PRAGMA user_version`
-# (INDEX_VERSION in its journeyman module, 9 at the time of writing). The information point reads `unknown` for a
+# (INDEX_VERSION in its index module, 9 at the time of writing). The information point reads `unknown` for a
 # version outside this set, and for an index that carries no stamp (0) only when every required table is present with
 # the columns it reads. A version joins the set when its tables have been checked against what the point reads.
 KNOWN_SCHEMA_VERSIONS = (9,)

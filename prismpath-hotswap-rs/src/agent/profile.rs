@@ -25,6 +25,7 @@ use crate::core_image::Policy;
 use crate::sandbox::profile::Profile;
 
 use super::home::agent_domain;
+use super::information_points::catalog;
 
 /// What `compile_profile` makes a profile for: one allowed shell command, or the whole agent process tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +305,14 @@ pub fn needs_all(policy: &Policy, read_also: &[&str]) -> Result<Needs, ProfileEr
 /// (never a proxy), `Role::Agent` the whole agent process tree.
 pub fn compile_profile(image: &[u8], role: Role) -> Result<Profile, ProfileError> {
     let policy = Policy::new(image, agent_domain()).map_err(|failure| ProfileError(format!("the image does not load: {failure}")))?;
+    // an image that reads an information point's evidence is built with that point (`agent.policy.Policy`), and the profile is
+    // compiled from the image alone, so it does not load here
+    if let Some(field) = policy.fields.iter().find_map(|name| catalog().get(name)) {
+        return Err(ProfileError(format!(
+            "the image does not load: policy:out-of-domain: the policy reads {}, which only the information point {} supplies, and that point is not bound",
+            field.name, field.information_point
+        )));
+    }
     let agent_fields: &[&str] = if role == Role::Agent { &AGENT_FIELDS } else { &[] };
     for name in REQUIRED_FIELDS.iter().chain(agent_fields) {
         if !policy.fields.iter().any(|field| field == name) {

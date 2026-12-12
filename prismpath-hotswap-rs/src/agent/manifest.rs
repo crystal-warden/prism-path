@@ -10,8 +10,8 @@
 //! under the authority key, the image and the side files it names, and that the release is in force now. Every
 //! disagreement is a refusal worded as Python words it, which the hook answers with a deny.
 //!
-//! What it leaves to Python, as a deny and never an allow: a manifest that names information points (the image then
-//! declares an information point's evidence fields, which the hook's reading does not hold), and a Context Cloud
+//! What it leaves to Python, as a deny and never an allow: a manifest that names an information point other than `parse`
+//! (the image then declares that point's evidence fields, which the hook's reading does not hold), and a Context Cloud
 //! requirement stricter than the default on an image that reads `zone_reach` (whether it widens the policy is a search
 //! of the policy that only Python makes).
 
@@ -346,7 +346,7 @@ fn host_reads_as_another(name: &str) -> bool {
 }
 
 /// `refusals` and `terms_of`: the terms a verified manifest gives, or why its terms cannot be held.
-fn terms_of(manifest: &Manifest, files: &std::collections::BTreeMap<String, Vec<u8>>, declares_zone_reach: bool) -> Result<Terms, String> {
+fn terms_of(manifest: &Manifest, files: &std::collections::BTreeMap<String, Vec<u8>>, declares_zone_reach: bool, implied: &[String]) -> Result<Terms, String> {
     let not_held = |key: &str| format!("policy.{key}: no reader of an agent home holds this yet, so it is not recorded");
     for key in manifest.files.keys() {
         if !HELD_FILES.contains(&key.as_str()) {
@@ -360,10 +360,12 @@ fn terms_of(manifest: &Manifest, files: &std::collections::BTreeMap<String, Vec<
     }
     let mut named = manifest.list("points");
     named.sort();
-    if !named.is_empty() {
+    if named != implied {
+        let spell = |names: &[String]| if names.is_empty() { "no point".to_string() } else { names.join(", ") };
         return Err(format!(
-            "policy.points names {} and the rules read the fields of no point; a manifest names exactly the points its rules read, so the policy built from the image alone is the one it names",
-            named.join(", ")
+            "policy.points names {} and the rules read the fields of {}; a manifest names exactly the points its rules read, so the policy built from the image alone is the one it names",
+            spell(&named),
+            spell(implied)
         ));
     }
     let certainty = manifest.text("cc_required_certainty").unwrap_or(DEFAULT_CERTAINTY);
@@ -392,6 +394,8 @@ pub struct ImageFacts {
     /// The image without a closing line feed (`_bare`), whose sha256 a manifest names.
     pub sha256: String,
     pub declares_zone_reach: bool,
+    /// The information points the image's evidence fields name (`implied_information_points`), sorted.
+    pub implied_information_points: Vec<String>,
 }
 
 /// `manifest_home.recorded`: the terms of a home that holds its authority key. `DEFAULT` when its attestation names no
@@ -424,7 +428,7 @@ pub fn recorded(home: &Path, authority_raw: &[u8; 32], image: &ImageFacts, attes
         if !named.is_empty() {
             return Err(format!("the home's attestation names a policy manifest and the home holds no copy of it; {again}"));
         }
-        return Ok(Terms::default());
+        return without_manifest(image);
     };
     if named.is_empty() {
         return Err(format!("the home holds a policy manifest its attestation does not name; {again}"));
@@ -464,14 +468,23 @@ pub fn recorded(home: &Path, authority_raw: &[u8; 32], image: &ImageFacts, attes
             _ => return Err(format!("the recorded manifest's {} is not the file its hash says", reference.path)),
         }
     }
-    terms_of(&manifest, &files, image.declares_zone_reach).map_err(|why| format!("the recorded manifest's terms do not read ({why})"))
+    terms_of(&manifest, &files, image.declares_zone_reach, &image.implied_information_points).map_err(|why| format!("the recorded manifest's terms do not read ({why})"))
+}
+
+/// A home that holds no copy of a manifest runs the default terms, unless its image reads an evidence field, which only a
+/// manifest may bind the point of (`recorded`).
+fn without_manifest(image: &ImageFacts) -> Result<Terms, String> {
+    if image.implied_information_points.is_empty() {
+        return Ok(Terms::default());
+    }
+    Err("the recorded policy reads an evidence field and the home recorded no manifest that names its point; record it with `prismpath agent init --policy NAME.policy.md`".to_string())
 }
 
 /// A home with no signed floor and an attestation that names no manifest: the default terms, unless it holds a copy.
-fn recorded_without_floor(home: &Path, _image: &ImageFacts, named: &str) -> Result<Terms, String> {
+fn recorded_without_floor(home: &Path, image: &ImageFacts, named: &str) -> Result<Terms, String> {
     let again = "run `prismpath agent init --policy NAME.policy.md` again";
     match recorded_path(home)? {
-        None => Ok(Terms::default()),
+        None => without_manifest(image),
         Some(_) if named.is_empty() => Err(format!("the home holds a policy manifest its attestation does not name; {again}")),
         Some(_) => Err(format!("the home's attestation goes with a manifest floor and the home holds no signed floor; {again}")),
     }

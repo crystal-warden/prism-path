@@ -3,7 +3,7 @@
 //! A unix socket upstream the gateway can check is reachable only by the gateway (`prismpath/gateway/upstream_socket.py`).
 //!
 //! ```text
-//! prismpath gateway --upstream unix:/home/service/run/service.sock
+//! prismpath gateway --upstream unix:/run/service/service.sock
 //! ```
 //!
 //! A TCP upstream cannot be checked this way, since any process that can reach the address meets the service directly.

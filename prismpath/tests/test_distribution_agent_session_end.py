@@ -143,7 +143,7 @@ def test_session_end_in_a_joined_home_writes_no_authority_key_and_the_next_call_
 
 
 def test_case_336_the_run_of_a_joined_home_is_sealed_with_no_authority_key(joined):
-    """case_336: SI10, owner decision of 2026-12-03. The run of a home that follows a stream is sealed at SessionEnd
+    """case_336: SI10, design decision of 2026-12-03. The run of a home that follows a stream is sealed at SessionEnd
     the RC4 way, the root statement by the instance key and the image attested by the committed release's signature
     block, and no authority key is written into the home."""
     from prismpath.reading import session_state

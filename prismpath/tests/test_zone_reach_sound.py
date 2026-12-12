@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""A `none` that lets an edit through must be sound (B-0039): every edit of the zone reach review's fixtures (f1 to f7,
+"""A `none` that lets an edit through must be sound: every edit of the zone reach review's fixtures (f1 to f7,
 the git commands of f5 and f7 aside) reads `protected` or `unknown`, each for the reason named.
 
 Each case runs the Claude Code hook's own function (`claude_code.evaluate`) under `agent_default` with the agent kind's
@@ -180,7 +180,7 @@ def _reasons(result):
 
 def _belief(result):
     """What the information point believed of Context Cloud's answer: `none` for a believed general `no`, which reads `unknown`
-    and does not allow (the owner's decision of 2026-12-06), else the reading."""
+    and does not allow (the design decision of 2026-12-06), else the reading."""
     reach = result.reading["zone_reach"]
     return "none" if reach == "unknown" and _reasons(result) == {"general_none_not_trusted"} else reach
 

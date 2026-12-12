@@ -139,9 +139,9 @@ fn every_home_with_a_manifest_answers_as_python_did() {
 fn the_corpus_holds_the_homes_the_proof_counts() {
     let corpus = corpus();
     let homes = corpus["manifest_homes"].as_array().unwrap();
-    assert_eq!(homes.len(), 33);
+    assert_eq!(homes.len(), 47);
     let decided = |home: &Value| home["results"][0]["stdout"].as_str().unwrap().contains("\"allow\"");
-    assert_eq!(homes.iter().filter(|home| decided(home)).count(), 5, "five homes decide, and every other is refused");
+    assert_eq!(homes.iter().filter(|home| decided(home)).count(), 13, "five homes of the manifests and eight that read the parse point decide, and every other is refused");
 }
 
 const AUDIT: &str = r#"

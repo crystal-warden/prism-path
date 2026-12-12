@@ -14,16 +14,17 @@ use rustpython_parser::lexer::lex_starts_at;
 use rustpython_parser::text_size::{TextRange, TextSize};
 use rustpython_parser::{Mode, Parse, Tok};
 
+use super::validate::validate;
 use super::fstring::{joined_parts, Part, StringToken};
 use super::{Constant, Field, Node, NodeId, ParseError, Position, Tree};
 
 /// The start of each line of a text, with a line ended by `\n`, `\r\n` or `\r` (what the tokenizer counts).
-struct Lines {
+pub(super) struct Lines {
     starts: Vec<usize>,
 }
 
 impl Lines {
-    fn new(text: &str) -> Lines {
+    pub(super) fn new(text: &str) -> Lines {
         let bytes = text.as_bytes();
         let mut starts = vec![0];
         let mut at = 0;
@@ -44,7 +45,7 @@ impl Lines {
     }
 
     /// The offset of a 1 based line and a byte column.
-    fn offset(&self, line: usize, column: usize) -> usize {
+    pub(super) fn offset(&self, line: usize, column: usize) -> usize {
         self.starts[line - 1] + column
     }
 
@@ -105,6 +106,7 @@ pub fn parse(text: &str) -> Result<Tree, ParseError> {
         return Err(ParseError("invalid non-printable character U+FEFF".to_string()));
     }
     let tree = parse_text(text)?;
+    validate(&tree, text)?;
     let replaced = tree.nodes.iter().any(|node| node.fields.iter().any(|(_, field)| matches!(field, Field::Constant(Constant::Text(found)) if found.contains('\u{FFFD}'))));
     if replaced && spells_a_surrogate(text) {
         return Err(ParseError("a string holds a surrogate code point, which this parser cannot keep".to_string()));

@@ -555,7 +555,7 @@ def test_a_release_through_the_relay_is_staged_and_committed_by_the_profile(host
 
 
 def test_the_relay_holds_no_key_and_links_no_part_of_the_core():
-    """B10, owner decision 13: the relay's sources include no Ed25519 and no part of the C core, its component builds
+    """B10, design decision 13: the relay's sources include no Ed25519 and no part of the C core, its component builds
     neither, and a relay image built here carries none of their symbols."""
     sources = {path.name: path.read_text(encoding="utf-8") for path in (RELAY / "main").glob("*.[ch]")}
     assert set(sources) == {"relay.c", "relay.h", "relay_main.c"}
@@ -609,7 +609,7 @@ def test_the_avr_prober_reads_the_signature_and_keys_the_board_by_its_bridge(fle
 
 
 def test_a_relay_is_never_run_as_a_pep_and_the_uno_builds_with_make(fleet, tmp_path):
-    """Owner decision 13 in the test rig: a C6 named with --relay runs the relay entry, a family of capability
+    """Design decision 13 in the test rig: a C6 named with --relay runs the relay entry, a family of capability
     `cannot` refuses a checks module that runs it as a PEP, and the Uno's build is the Makefile's."""
     families, probe, run = fleet
     c6 = probe.Board("esp32-c6", "40:4c:ca:00:00:01", "/p/c6", "ESP32-C6")

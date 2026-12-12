@@ -8,7 +8,7 @@ walks the searched directory and names the first link whose target resolves outs
 decides the search as a listing of that link, which the classifier reads as outside the workspace.
 
 The walk has its own bound, `SEARCH_WALK_LIMIT` entries or `SEARCH_WALK_BUDGET_S` seconds, whichever comes first
-(owner decision 2026-12-10), far above the control file walk's `classifier.WALK_LIMIT` so a search of a large project
+(design decision 2026-12-10), far above the control file walk's `classifier.WALK_LIMIT` so a search of a large project
 decides normally, and well inside the hook's 30 second deadline. It skips the directories the control file walk skips
 (`classifier.WALK_SKIP`, such as `.git`, `node_modules` and `.venv`). Past the bound the answer is that the walk did
 not finish, which the hook reads as `unknown` and never as no link. A link whose target

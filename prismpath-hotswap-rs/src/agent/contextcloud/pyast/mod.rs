@@ -16,6 +16,8 @@
 mod convert;
 mod dump;
 mod fstring;
+mod identifier_tables;
+mod validate;
 
 pub use convert::{on_large_stack, parse};
 pub use dump::{dump, dump_with_positions};
@@ -196,6 +198,11 @@ impl Tree {
 
     pub fn end_line(&self, id: NodeId) -> Option<usize> {
         self.nodes[id].position.map(|position| position.end_line)
+    }
+
+    /// `end_col_offset`.
+    pub fn position_end_column(&self, id: NodeId) -> Option<usize> {
+        self.nodes[id].position.map(|position| position.end_column)
     }
 
     pub fn column(&self, id: NodeId) -> Option<usize> {

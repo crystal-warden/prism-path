@@ -666,7 +666,7 @@ def test_a_call_on_self_its_class_does_not_define_reads_unknown_despite_a_namesa
 
 
 def test_a_match_class_pattern_keyword_is_an_attribute_read_handed_on():
-    """Rules version 7 (B-0044 review finding 1). `case object(loud=fn)` reads the attribute `loud` with no Attribute
+    """Rules version 7 (review finding 1). `case object(loud=fn)` reads the attribute `loud` with no Attribute
     node, and binds it to a name the edit may hand on."""
     old = "def plain(token):\n    return token\n"
     new = "def plain(token):\n    match token:\n        case object(loud=fn):\n            return sorted([1], key=fn)\n    return token\n"
@@ -675,7 +675,7 @@ def test_a_match_class_pattern_keyword_is_an_attribute_read_handed_on():
 
 
 def test_a_private_method_is_also_named_by_its_mangled_name():
-    """Rules version 7 (B-0044 review finding 2). `Loud.__rank` is reached from outside the class as `_Loud__rank`."""
+    """Rules version 7 (review finding 2). `Loud.__rank` is reached from outside the class as `_Loud__rank`."""
     from prismpath.information import contextcloud
     assert contextcloud._last_names("app.m.Loud.__rank") == ["__rank", "_Loud__rank"]
     assert contextcloud._last_names("app.m._Loud.__rank") == ["__rank", "_Loud__rank"]
@@ -709,7 +709,7 @@ RECORDED_BUILTIN_SAMPLES = ("str", "bytes", "bytearray", "list", "dict", "set", 
 
 
 def test_the_pure_lists_are_context_clouds_as_recorded():
-    """Rules version 7 (B-0044 review finding 10). The edit reader's pure list must be Context Cloud's, whose probes
+    """Rules version 7 (review finding 10). The edit reader's pure list must be Context Cloud's, whose probes
     hold it, so nothing can make them drift apart unnoticed."""
     assert editreach.PURE_MODULES == RECORDED_PURE_MODULES
     assert editreach.NOT_PURE == RECORDED_NOT_PURE
@@ -719,7 +719,7 @@ def test_the_pure_lists_are_context_clouds_as_recorded():
 
 
 def test_a_special_name_imported_in_a_function_is_a_computed_access():
-    """Rules version 8 (B-0044 review of version 7, finding 1): `from shapes import __dict__` hands out a namespace."""
+    """Rules version 8 (review of version 7, finding 1): `from shapes import __dict__` hands out a namespace."""
     old = "def plain(token):\n    return token\n"
     for line in ("from app import __dict__ as ns", "from . import __dict__", "from app import __builtins__"):
         new = f"def plain(token):\n    {line}\n    return token\n"
