@@ -160,7 +160,7 @@ fn bwrap_run(methods: &[&str], command: &str) -> Option<SandboxResult> {
 fn have_cgroup() -> bool {
     let present = limit::cgroup_parent(None).is_some();
     if !present {
-        println!("SKIPPED (not run): the user has no delegated cgroup to write here");
+        println!("NOT ON THIS HOST: the user has no delegated cgroup to write here");
     }
     present
 }
@@ -168,7 +168,7 @@ fn have_cgroup() -> bool {
 fn have_scope() -> bool {
     let present = limit::scope_available();
     if !present {
-        println!("SKIPPED (not run): the user's systemd manager cannot be reached here");
+        println!("NOT ON THIS HOST: the user's systemd manager cannot be reached here");
     }
     present
 }
@@ -301,7 +301,7 @@ fn both_runners_agree() {
             _ => true,
         };
         if !usable {
-            println!("SKIPPED (not run): {method} cannot hold a limit here");
+            println!("NOT ON THIS HOST: {method} cannot hold a limit here");
             continue;
         }
         for backend in ["landlock", "bwrap"] {
@@ -314,6 +314,7 @@ fn both_runners_agree() {
                 assert_eq!(started(&rust), python_started, "{backend} under {method}: the two runners start different counts");
                 assert_eq!(python_started, ALLOWANCE - 1);
             }
+            println!("process limit: both runners agree under {method} with {backend}");
         }
     }
 }

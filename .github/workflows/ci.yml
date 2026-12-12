@@ -529,6 +529,7 @@ jobs:
           grep -q "cross-language distribution: envelopes sealed from a policy manifest read and verify in both runtimes" cross_language.log
           grep -q "engine cross language: .* scenarios" cross_language.log
           grep -q "cross-language telemetry: Python decoded, re-encoded, demultiplexed and replayed what Rust wrote" cross_language.log
+          grep -q "process limit: both runners agree under rlimit with landlock" cross_language.log
           grep -q "cross-language telemetry: Rust decoded, re-encoded, demultiplexed and replayed what Python wrote" cross_language.log
           if grep -q SKIP cross_language.log; then echo "a cross language leg was skipped"; exit 1; fi
 
