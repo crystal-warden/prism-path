@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "prismpath-hotswap-rs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "prismpath-preflight"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prismpath-rs",
  "prismpath-telemetry-rs",

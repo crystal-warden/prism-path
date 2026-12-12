@@ -1,6 +1,6 @@
 [package]
 name = "prismpath-hotswap-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.97"
 description = "The Rust implementation of the PrismPath enforcement side: the secure policy hot swap, the distribution enforcement point, the agent hook and its sandbox, and the proxies, held to the Python reference by shared corpora."

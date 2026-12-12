@@ -1,6 +1,6 @@
 [package]
 name = "prismpath-preflight"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.97"
 description = "Adoption gate for the Facet codec: report how a sample of real events fares under a policy flow, through the same crates the Vector codec runs."

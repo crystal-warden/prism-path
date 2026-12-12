@@ -8,6 +8,103 @@ spec stable.
 
 ## [Unreleased]
 
+## [0.2.0] (2026-12-12)
+
+The first release since 0.1.0, and the first through Trusted Publishing. 0.1.1, 0.1.2 and 0.1.3 were tagged or
+staged but never uploaded, so this release carries everything listed under them below as well as the entries that
+follow. It is built from the product repository's `main`, exported from research `main`.
+
+What changed since 0.1.0, in short:
+
+- **One command puts a governed agent under a policy.** `prismpath agent init` sets up a Claude Code project with
+  keys, a starter policy and the hooks; `agent hook` decides each tool call and writes a signed receipt;
+  `agent verify`, `status` and `doctor` check the result. Three starter policies ship (`strict`, `default`,
+  `review`).
+- **Rules are readable.** A policy is written as a `*.rules.md` file and compiled to the verified core's image, with
+  `policy compile`, `render` and `skeleton`.
+- **Mission Control** is one console with three interfaces, for the process owner, the operator and the assessor,
+  and serves only its own page over its own host with a session token.
+- **Receipts leave PrismPath as in-toto statements** in DSSE envelopes, for any tool that reads those.
+- **Causes map to outside taxonomies.** The cause crosswalk relates every registered cause to OWASP Top 10 for
+  Agentic Applications, MITRE ATLAS and CWE, and the regulatory mapping relates them to the frameworks it names.
+- **OpenTelemetry decision attributes.** A proposal and a producer (`prismpath.agent.otel`) for the outcome, the cause
+  and the receipt of a governed tool call on its span.
+- **The classifier's readings are proven given its lists.** Its reading of a call is defined in Lean and held to the
+  Python over the recorded inputs, the adversary probes and 20,000 generated calls, and a proven hazard scan keeps
+  hazards refused when a command falls outside its grammar.
+- **Every Merkle tree is RFC 6962's**, with consistency proofs, a streaming root in Python, Rust and C, and strict
+  canon/2 readers. These are breaking changes and are listed below.
+- **Policy distribution.** A policy reaches every enforcement point in a signed distribution envelope, with a
+  floor, a ceiling, revocation and key rotation, decided the same way by the Python host, the Rust host, the C core,
+  the cFS app and the ESP32 mesh.
+- **Gemara exports.** A run's receipts export as Gemara evaluation and enforcement logs that a verifier checks
+  against the signed evidence they name.
+- **Native crates.** The four Rust crates (kernel, Facet telemetry wire, policy hot swap, preflight) are held to the
+  Python reference by the frozen corpora.
+
+The detailed entries follow.
+
+### Added: the agent enforcement point in Rust (2026-12-11)
+
+- **The Rust hook decides a tool call as the Python hook does.** It reads a call into the classifier's reading, the
+  text half and the disk half, and decides it under every starter. A frozen corpus of what the Python hook takes in and
+  answers, `hook_io.json`, holds the recorded inputs, the adversary probes, generated calls for every tool, session
+  sequences, and homes with a zone, a recorded manifest or a followed stream. The Rust hook gives Python's answer on
+  every case.
+- **The Rust hook reads zones, manifest homes and stream follower homes.** It holds the per call sandbox profile and the
+  zone hold, asks a follower home's action floor first, counts its rate, and receipts each answer in the floor's
+  chained log and run. It runs Context Cloud as a subprocess, reads its index read only, and reads an edit with the
+  edit reader, ported from Python and held to it over a frozen corpus.
+- **The MCP proxy, the egress gate and the gateway run in Rust.** Each is held to a frozen corpus and to a live run
+  beside the Python one. The gateway's X.509 reader verifies P-256 and Ed25519 chains and refuses any other, so a chain
+  Python reads valid may read invalid in Rust, never the reverse.
+- **The Rust crates verify witness cosignatures, in-toto and DSSE envelopes, Sigstore bundles and OpenTimestamps
+  proofs** as Python does. `prismpath/ledgers/ots_proof.py` reads a proof in process and is the reference.
+- **Rust writes PEM keys, the signed audit log, root statements, the run store and its seal**, and Python verifies
+  them. A run that holds receipts from both hooks seals and verifies in both runtimes.
+- **The two enforcement points share one install format.** The Rust host PEP writes and reads Python's install part
+  byte for byte. A part in the old Rust form is refused as a part that cannot be read.
+- **`DIVERGENCES.md` lists every place the two differ, and each row names the test that holds it.**
+
+### Added: the parse point reads what an edit changes (2026-12-11)
+
+- **A policy can allow an edit that changes only a comment, a docstring or an annotation.** The `parse` information
+  point compares the syntax trees of a file before and after an edit and reads `edit_kind` (`comment`, `docstring`,
+  `annotation`, `code`) and `behaviour_preserving`. Both hooks ask it. A text that does not parse, is too big, or
+  declares an encoding other than UTF-8 reads as a code change that does not preserve behaviour.
+- **The Rust parser reads exactly the texts CPython 3.12 reads.** A fuzz run of 1.89 million texts found none that one
+  reads and the other refuses. `parse_facts.json` is a new frozen corpus both runtimes replay.
+- **A home whose policy reads the parse point is held to the dominance check** in both runtimes.
+
+### Added: an authority threshold, a native sandbox runner and an exact process limit (2026-12-11)
+
+- **A trust store may require K of its N authority keys to sign.** Python, the Rust host, the C core and the cFS app
+  count distinct keys alike, and a cFS fleet provisions end to end at K above 1. The minimal C target refuses K above 1.
+  Cause 178 `dist:below-threshold` is registered.
+- **`prismpath-sandbox-run` is a native sandbox runner**, so the Rust hook's rewrite no longer needs a Python
+  interpreter to run a command.
+- **The per call sandbox caps processes exactly** through a cgroup `pids.max` or a systemd scope's `TasksMax` where the
+  host allows either, and falls back to `RLIMIT_NPROC`. The method used is recorded with each run.
+- **`agent verify` holds the sandbox runner's own reports against the receipts.** A run the runner reports that no
+  receipt covers is cause 179 `agent:unreceipted-run`.
+- **The routing prefilter's entries expire**, a policy change invalidates them, and it keeps only the most recently used.
+
+### Changed: hardening from the code review (2026-12-11)
+
+- **No production sandbox entry can turn a layer of the confinement off.** Only the test support reaches the entry
+  that names layers.
+- **A lost or damaged rate book in the Rust host starts every window spent**, as in Python, C and the Rust agent floor.
+- **A reading that is not hex is refused at seal, and a bad Merkle leaf is refused**, never sealed as empty.
+- **The Gemara export cites the floor's own rule and refuses or marks evidence it cannot read**, never showing it as
+  clean.
+- **The MCP proxy answers a line over 4 MiB, or one nested past 900 levels, as a parse error and goes on**, in both
+  languages. The gateway refuses a request line of two words at once.
+- **Eight inputs that crashed the Python reference now refuse**, and a trailing line feed no longer passes as a run
+  store name or a witness run name.
+- **The control file walk stops at 20,000 entries and never follows a control name out of the workspace.** A link named
+  `.mcp.json` that pointed at `/` had made the hook walk the whole disk.
+- **Context Cloud's answer reads as failed, never as a timeout, when its program is not there.**
+
 ### Changed: the Rust crates need Rust 1.97 (2026-12-11)
 
 - **`prismpath-rs`, `prismpath-telemetry-rs`, `prismpath-preflight` and `prismpath-hotswap-rs` declare
@@ -616,37 +713,6 @@ spec stable.
   reading can reach (decided from the policy alone over every combination of field values). It takes `--json` and
   `--since`, and writes nothing.
 
-## [0.2.0] (2026-11-17)
-
-The first release since 0.1.0, and the first through Trusted Publishing. 0.1.1, 0.1.2 and 0.1.3 were tagged or
-staged but never uploaded, so this release carries everything listed under them below as well as the entries that
-follow. It is built from the product repository's `main`, exported from research `main`.
-
-What changed since 0.1.0, in short:
-
-- **One command puts a governed agent under a policy.** `prismpath agent init` sets up a Claude Code project with
-  keys, a starter policy and the hooks; `agent hook` decides each tool call and writes a signed receipt;
-  `agent verify`, `status` and `doctor` check the result. Three starter policies ship (`strict`, `default`,
-  `review`).
-- **Rules are readable.** A policy is written as a `*.rules.md` file and compiled to the verified core's image, with
-  `policy compile`, `render` and `skeleton`.
-- **Mission Control** is one console with three interfaces, for the process owner, the operator and the assessor,
-  and serves only its own page over its own host with a session token.
-- **Receipts leave PrismPath as in-toto statements** in DSSE envelopes, for any tool that reads those.
-- **Causes map to outside taxonomies.** The cause crosswalk relates every registered cause to OWASP Top 10 for
-  Agentic Applications, MITRE ATLAS and CWE, and the regulatory mapping relates them to the frameworks it names.
-- **OpenTelemetry decision attributes.** A proposal and a producer (`prismpath.agent.otel`) for the outcome, the cause
-  and the receipt of a governed tool call on its span.
-- **The classifier's readings are proven given its lists.** Its reading of a call is defined in Lean and held to the
-  Python over the recorded inputs, the adversary probes and 20,000 generated calls, and a proven hazard scan keeps
-  hazards refused when a command falls outside its grammar. This was worded "The classifier is proven" in 0.2.0,
-  which overstated it: see the Unreleased fix below.
-- **Every Merkle tree is RFC 6962's**, with consistency proofs, a streaming root in Python, Rust and C, and strict
-  canon/2 readers. These are breaking changes and are listed below.
-- **Native crates.** The four Rust crates (kernel, Facet telemetry wire, policy hot swap, preflight) are held to the
-  Python reference by the frozen corpora.
-
-The detailed entries follow.
 
 ### Changed: the hazard scan reads git, installers, globs and long paths (2026-11-17)
 
@@ -1527,7 +1593,7 @@ record, and some of them predate the upload.
   (`prismpath-telemetry-rs`), the eBPF receipt sealing (`prismpath-ebpf/seal_receipts.c`), the mesh
   firmware receipts (`prismpath-hw/mesh/`), and the Rust, Go and JavaScript kernels and compiled bundles
   write or carry receipts and roots without root statements, and none of them checks a flow manifest.
-  Their roots can still be anchored as before. *Since this note was written (Unreleased, above):*
+  Their roots can still be anchored as before. *Since this note was written (0.2.0, above):*
   `prismpath-hotswap-rs` now verifies root statements, audit trails, receipt bundles and flow manifests
   the Python engine produces, against frozen vectors; none of the ports writes a root statement or
   signs a flow manifest, and the other ports still neither verify nor check them.
