@@ -11,12 +11,9 @@ either implementation turns a test red. Regenerating this file is a spec change 
 reviewed as one.
 """
 import json
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent.parent))
 
 from prismpath.telemetry import quantizer  # noqa: E402
 
@@ -43,7 +40,10 @@ THRESHOLDS = [100, 5000, 1_000_000, 1_000_000_000, 1_000_000_000_000]
 EDGE = 2**53
 
 
-def main() -> int:
+OUT = HERE / "conformance" / "boundary.json"
+
+
+def render() -> str:
     from prismpath.kernel.parser import parse
     parts = quantizer.build_partitions(parse(FLOW))
     partition = parts["mag"]
@@ -70,9 +70,12 @@ def main() -> int:
         "cells": partition.n,
         "probes": probes,
     }
-    path = HERE / "conformance" / "boundary.json"
-    path.write_text(json.dumps(out, indent=1) + "\n")
-    print(f"wrote {path}: {len(probes)} probes over {partition.n} cells")
+    return json.dumps(out, indent=1) + "\n"
+
+
+def main() -> int:
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

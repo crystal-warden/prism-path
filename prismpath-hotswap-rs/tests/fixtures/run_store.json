@@ -3387,6 +3387,287 @@
       "text": "{\"fields\":{\"classifier_version\":\"int min=3 max=3\",\"command_class\":\"category\",\"git_op\":\"category\",\"kill_by_pattern\":\"bool\",\"net_dest\":\"category\",\"path_control\":\"bool\",\"path_glob\":\"bool\",\"path_in_toolchain\":\"bool\",\"path_scope\":\"category\",\"path_symlink\":\"bool\",\"path_traversal\":\"bool\",\"proc_class\":\"category\",\"remote_class\":\"category\",\"tool\":\"category\",\"zone_contract\":\"category\",\"zone_hold\":\"category\",\"zone_reach\":\"category\"},\"format\":\"prismpath.core/1\",\"rules\":[{\"target\":\"refuse_104\",\"when\":[\"or\",[\"cmp\",\"tool\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"refuse_105\",\"when\":[\"truthy\",\"kill_by_pattern\"]},{\"target\":\"refuse_106\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"network\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"network\"]]]},{\"target\":\"refuse_130\",\"when\":[\"or\",[\"in\",\"net_dest\",[[\"str\",\"allowed_host\"],[\"str\",\"other\"],[\"str\",\"unknown\"]]],[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"none\"]]]]},{\"target\":\"refuse_128\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"in\",\"git_op\",[[\"str\",\"local_write\"],[\"str\",\"mutating\"]]]],[\"truthy\",\"path_control\"]]},{\"target\":\"refuse_107\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_in_toolchain\"]]},{\"target\":\"refuse_108\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_glob\"]]},{\"target\":\"refuse_109\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_traversal\"]]},{\"target\":\"refuse_110\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_symlink\"]]},{\"target\":\"refuse_111\",\"when\":[\"cmp\",\"path_scope\",\"==\",[\"str\",\"outside\"]]},{\"target\":\"refuse_112\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"mutating\"]]]},{\"target\":\"escalate_175\",\"when\":[\"cmp\",\"zone_hold\",\"==\",[\"str\",\"linked\"]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"breaks\"]]]},{\"target\":\"escalate_132\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"local_write\"]]],[\"in\",\"zone_reach\",[[\"str\",\"protected\"],[\"str\",\"unknown\"]]]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]],[\"cmp\",\"remote_class\",\"==\",[\"str\",\"allowed\"]]]},{\"target\":\"escalate_113\",\"when\":[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"model_api\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"list_dir\"],[\"str\",\"read_file\"],[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"workspace\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"run_command\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"read_only\"]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"git_op\",[[\"str\",\"local_read\"],[\"str\",\"local_write\"]]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]}]}"
      },
      "journal.jsonl": {
+      "text": "{\"format\":\"prismpath.journal-line/1\",\"i\":0,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s98\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":0,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":0,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"},\"sandbox\":{\"backend\":\"bwrap\",\"command_sha256\":\"abababababababababababababababababababababababababababababababab\",\"profile_sha256\":\"ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7\"},\"tool_use_id\":\"toolu_one\"}\n{\"format\":\"prismpath.journal-line/1\",\"i\":1,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s98\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":1,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":1,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"},\"sandbox\":{\"backend\":\"bwrap\",\"command_sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"profile_sha256\":\"ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7\"},\"tool_use_id\":\"toolu_two\"}\n{\"format\":\"prismpath.journal-line/1\",\"i\":2,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s98\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":2,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":2,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"},\"sandbox\":{\"backend\":\"bwrap\",\"command_sha256\":\"abababababababababababababababababababababababababababababababab\",\"profile_sha256\":\"ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":3,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s98\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":3,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":3,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"},\"sandbox\":{\"backend\":\"bwrap\",\"command_sha256\":\"abababababababababababababababababababababababababababababababab\",\"profile_sha256\":\"ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7\"},\"tool_use_id\":\"toolu_four\"}\n"
+     },
+     "journal.prefix": {
+      "text": "{\"bytes\":5203,\"count\":4,\"last\":\"0947ca4f95cbf81d1ecfdda52c316f1005abf0365d0d6f67fc814f31e54c4509\",\"last_len\":1308}"
+     },
+     "outcomes.jsonl": {
+      "text": "{\"command_sha256\":\"abababababababababababababababababababababababababababababababab\",\"decision\":\"allow\",\"event\":\"runner\",\"format\":\"prismpath.outcome/1\",\"i\":0,\"outcome\":\"ran\",\"prev\":\"\",\"receipt\":0,\"receipt_sha256\":\"8d70fe11a344464fea91c923de83f6d21e3c273408b0d102bf0d05b402361b7b\",\"run_sequence\":0,\"sha256\":\"ced3a9273664c9ef044501bd246f3eb5a7a985f7a7db8b20b0f83e405700e90e\",\"source\":\"runner\",\"tool\":\"Bash\",\"tool_use_id\":\"toolu_one\"}\n{\"command_sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"decision\":\"allow\",\"event\":\"runner\",\"failure\":\"exit-nonzero\",\"format\":\"prismpath.outcome/1\",\"i\":1,\"outcome\":\"failed\",\"prev\":\"ced3a9273664c9ef044501bd246f3eb5a7a985f7a7db8b20b0f83e405700e90e\",\"receipt\":1,\"receipt_sha256\":\"bdc7c37de3f420b6c03cb8abda127f41173ff37e223bdfda83479612fcff879a\",\"run_sequence\":1,\"sha256\":\"2ec0677ba0bb70a14937cfe88dbbab08d80c30b85e2bca7fc5a0900861f9b636\",\"source\":\"runner\",\"tool\":\"Bash\",\"tool_use_id\":\"toolu_two\"}\n{\"command_sha256\":\"abababababababababababababababababababababababababababababababab\",\"decision\":\"allow\",\"event\":\"runner\",\"format\":\"prismpath.outcome/1\",\"i\":2,\"outcome\":\"ran\",\"prev\":\"2ec0677ba0bb70a14937cfe88dbbab08d80c30b85e2bca7fc5a0900861f9b636\",\"receipt\":2,\"receipt_sha256\":\"f36fad997cec77420d2d4ee5a517d9bb22ac771c88b8de13e93cafda46155e8e\",\"run_sequence\":2,\"sha256\":\"604bcd5f56cc759b7b7e6552043e5cddadfcef2d9e09819c333214db2ba394b8\",\"source\":\"runner\",\"tool\":\"Bash\"}\n{\"command_sha256\":\"abababababababababababababababababababababababababababababababab\",\"decision\":\"allow\",\"event\":\"runner\",\"format\":\"prismpath.outcome/1\",\"i\":3,\"outcome\":\"ran\",\"prev\":\"604bcd5f56cc759b7b7e6552043e5cddadfcef2d9e09819c333214db2ba394b8\",\"receipt\":3,\"receipt_sha256\":\"ef47b68ce0f4fe704311c3ac4bd7258296d405a30ad1de6bc8e5d23f89bc1512\",\"run_sequence\":3,\"sha256\":\"4b70fd694ab94141ca8a5e1a40777f8b1d90315bb79960aae85dcdc9ac92cc5b\",\"source\":\"runner\",\"tool\":\"Bash\"}\n"
+     }
+    },
+    "results": [
+     {
+      "ok": 0
+     },
+     {
+      "ok": 1
+     },
+     {
+      "ok": 2
+     },
+     {
+      "ok": 3
+     },
+     {
+      "ok": {
+       "command_sha256": "abababababababababababababababababababababababababababababababab",
+       "decision": "allow",
+       "event": "runner",
+       "format": "prismpath.outcome/1",
+       "i": 0,
+       "outcome": "ran",
+       "prev": "",
+       "receipt": 0,
+       "receipt_sha256": "8d70fe11a344464fea91c923de83f6d21e3c273408b0d102bf0d05b402361b7b",
+       "run_sequence": 0,
+       "sha256": "ced3a9273664c9ef044501bd246f3eb5a7a985f7a7db8b20b0f83e405700e90e",
+       "source": "runner",
+       "tool": "Bash",
+       "tool_use_id": "toolu_one"
+      }
+     },
+     {
+      "ok": {
+       "command_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+       "decision": "allow",
+       "event": "runner",
+       "failure": "exit-nonzero",
+       "format": "prismpath.outcome/1",
+       "i": 1,
+       "outcome": "failed",
+       "prev": "ced3a9273664c9ef044501bd246f3eb5a7a985f7a7db8b20b0f83e405700e90e",
+       "receipt": 1,
+       "receipt_sha256": "bdc7c37de3f420b6c03cb8abda127f41173ff37e223bdfda83479612fcff879a",
+       "run_sequence": 1,
+       "sha256": "2ec0677ba0bb70a14937cfe88dbbab08d80c30b85e2bca7fc5a0900861f9b636",
+       "source": "runner",
+       "tool": "Bash",
+       "tool_use_id": "toolu_two"
+      }
+     },
+     {
+      "ok": null
+     },
+     {
+      "ok": {
+       "command_sha256": "abababababababababababababababababababababababababababababababab",
+       "decision": "allow",
+       "event": "runner",
+       "format": "prismpath.outcome/1",
+       "i": 2,
+       "outcome": "ran",
+       "prev": "2ec0677ba0bb70a14937cfe88dbbab08d80c30b85e2bca7fc5a0900861f9b636",
+       "receipt": 2,
+       "receipt_sha256": "f36fad997cec77420d2d4ee5a517d9bb22ac771c88b8de13e93cafda46155e8e",
+       "run_sequence": 2,
+       "sha256": "604bcd5f56cc759b7b7e6552043e5cddadfcef2d9e09819c333214db2ba394b8",
+       "source": "runner",
+       "tool": "Bash"
+      }
+     },
+     {
+      "error": "RunError"
+     },
+     {
+      "ok": {
+       "command_sha256": "abababababababababababababababababababababababababababababababab",
+       "decision": "allow",
+       "event": "runner",
+       "format": "prismpath.outcome/1",
+       "i": 3,
+       "outcome": "ran",
+       "prev": "604bcd5f56cc759b7b7e6552043e5cddadfcef2d9e09819c333214db2ba394b8",
+       "receipt": 3,
+       "receipt_sha256": "ef47b68ce0f4fe704311c3ac4bd7258296d405a30ad1de6bc8e5d23f89bc1512",
+       "run_sequence": 3,
+       "sha256": "4b70fd694ab94141ca8a5e1a40777f8b1d90315bb79960aae85dcdc9ac92cc5b",
+       "source": "runner",
+       "tool": "Bash"
+      }
+     },
+     {
+      "ok": [
+       {
+        "command_sha256": "abababababababababababababababababababababababababababababababab",
+        "decision": "allow",
+        "event": "runner",
+        "format": "prismpath.outcome/1",
+        "i": 0,
+        "outcome": "ran",
+        "prev": "",
+        "receipt": 0,
+        "receipt_sha256": "8d70fe11a344464fea91c923de83f6d21e3c273408b0d102bf0d05b402361b7b",
+        "run_sequence": 0,
+        "sha256": "ced3a9273664c9ef044501bd246f3eb5a7a985f7a7db8b20b0f83e405700e90e",
+        "source": "runner",
+        "tool": "Bash",
+        "tool_use_id": "toolu_one"
+       },
+       {
+        "command_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "decision": "allow",
+        "event": "runner",
+        "failure": "exit-nonzero",
+        "format": "prismpath.outcome/1",
+        "i": 1,
+        "outcome": "failed",
+        "prev": "ced3a9273664c9ef044501bd246f3eb5a7a985f7a7db8b20b0f83e405700e90e",
+        "receipt": 1,
+        "receipt_sha256": "bdc7c37de3f420b6c03cb8abda127f41173ff37e223bdfda83479612fcff879a",
+        "run_sequence": 1,
+        "sha256": "2ec0677ba0bb70a14937cfe88dbbab08d80c30b85e2bca7fc5a0900861f9b636",
+        "source": "runner",
+        "tool": "Bash",
+        "tool_use_id": "toolu_two"
+       },
+       {
+        "command_sha256": "abababababababababababababababababababababababababababababababab",
+        "decision": "allow",
+        "event": "runner",
+        "format": "prismpath.outcome/1",
+        "i": 2,
+        "outcome": "ran",
+        "prev": "2ec0677ba0bb70a14937cfe88dbbab08d80c30b85e2bca7fc5a0900861f9b636",
+        "receipt": 2,
+        "receipt_sha256": "f36fad997cec77420d2d4ee5a517d9bb22ac771c88b8de13e93cafda46155e8e",
+        "run_sequence": 2,
+        "sha256": "604bcd5f56cc759b7b7e6552043e5cddadfcef2d9e09819c333214db2ba394b8",
+        "source": "runner",
+        "tool": "Bash"
+       },
+       {
+        "command_sha256": "abababababababababababababababababababababababababababababababab",
+        "decision": "allow",
+        "event": "runner",
+        "format": "prismpath.outcome/1",
+        "i": 3,
+        "outcome": "ran",
+        "prev": "604bcd5f56cc759b7b7e6552043e5cddadfcef2d9e09819c333214db2ba394b8",
+        "receipt": 3,
+        "receipt_sha256": "ef47b68ce0f4fe704311c3ac4bd7258296d405a30ad1de6bc8e5d23f89bc1512",
+        "run_sequence": 3,
+        "sha256": "4b70fd694ab94141ca8a5e1a40777f8b1d90315bb79960aae85dcdc9ac92cc5b",
+        "source": "runner",
+        "tool": "Bash"
+       }
+      ]
+     },
+     {
+      "error": "RunCorrupt"
+     }
+    ]
+   },
+   "name": "the_runners_own_account_of_each_call",
+   "ops": [
+    {
+     "extras": {
+      "sandbox_backend": "bwrap",
+      "sandbox_command_sha256": "abababababababababababababababababababababababababababababababab",
+      "sandbox_profile": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+      "tool_use_id": "toolu_one"
+     },
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "extras": {
+      "sandbox_backend": "bwrap",
+      "sandbox_command_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "sandbox_profile": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+      "tool_use_id": "toolu_two"
+     },
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "extras": {
+      "sandbox_backend": "bwrap",
+      "sandbox_command_sha256": "abababababababababababababababababababababababababababababababab",
+      "sandbox_profile": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7"
+     },
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "extras": {
+      "sandbox_backend": "bwrap",
+      "sandbox_command_sha256": "abababababababababababababababababababababababababababababababab",
+      "sandbox_profile": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+      "tool_use_id": "toolu_four"
+     },
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "command_sha256": "abababababababababababababababababababababababababababababababab",
+     "image_sha256": "4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d",
+     "op": "runner",
+     "profile_sha256": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+     "receipt": 0,
+     "returncode": 0,
+     "tool_use_id": "toolu_one"
+    },
+    {
+     "command_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "image_sha256": "4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d",
+     "op": "runner",
+     "profile_sha256": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+     "receipt": 1,
+     "returncode": 2,
+     "tool_use_id": "toolu_two"
+    },
+    {
+     "command_sha256": "abababababababababababababababababababababababababababababababab",
+     "image_sha256": "4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d",
+     "op": "runner",
+     "profile_sha256": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+     "receipt": 0,
+     "returncode": 0,
+     "tool_use_id": "toolu_one"
+    },
+    {
+     "command_sha256": "abababababababababababababababababababababababababababababababab",
+     "image_sha256": "4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d",
+     "op": "runner",
+     "profile_sha256": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+     "receipt": 2,
+     "returncode": 0
+    },
+    {
+     "command_sha256": "short",
+     "image_sha256": "4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d",
+     "op": "runner",
+     "profile_sha256": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+     "receipt": 3,
+     "returncode": 0,
+     "tool_use_id": "toolu_four"
+    },
+    {
+     "command_sha256": "abababababababababababababababababababababababababababababababab",
+     "image_sha256": "4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d",
+     "op": "runner",
+     "profile_sha256": "ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7",
+     "receipt": 3,
+     "returncode": 0,
+     "tool_use_id": "bad id"
+    },
+    {
+     "op": "outcomes"
+    },
+    {
+     "op": "verify_outcomes"
+    }
+   ],
+   "session": "s98"
+  },
+  {
+   "expect": {
+    "files": {
+     "image.bin": {
+      "text": "{\"fields\":{\"classifier_version\":\"int min=3 max=3\",\"command_class\":\"category\",\"git_op\":\"category\",\"kill_by_pattern\":\"bool\",\"net_dest\":\"category\",\"path_control\":\"bool\",\"path_glob\":\"bool\",\"path_in_toolchain\":\"bool\",\"path_scope\":\"category\",\"path_symlink\":\"bool\",\"path_traversal\":\"bool\",\"proc_class\":\"category\",\"remote_class\":\"category\",\"tool\":\"category\",\"zone_contract\":\"category\",\"zone_hold\":\"category\",\"zone_reach\":\"category\"},\"format\":\"prismpath.core/1\",\"rules\":[{\"target\":\"refuse_104\",\"when\":[\"or\",[\"cmp\",\"tool\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"refuse_105\",\"when\":[\"truthy\",\"kill_by_pattern\"]},{\"target\":\"refuse_106\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"network\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"network\"]]]},{\"target\":\"refuse_130\",\"when\":[\"or\",[\"in\",\"net_dest\",[[\"str\",\"allowed_host\"],[\"str\",\"other\"],[\"str\",\"unknown\"]]],[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"none\"]]]]},{\"target\":\"refuse_128\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"in\",\"git_op\",[[\"str\",\"local_write\"],[\"str\",\"mutating\"]]]],[\"truthy\",\"path_control\"]]},{\"target\":\"refuse_107\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_in_toolchain\"]]},{\"target\":\"refuse_108\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_glob\"]]},{\"target\":\"refuse_109\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_traversal\"]]},{\"target\":\"refuse_110\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_symlink\"]]},{\"target\":\"refuse_111\",\"when\":[\"cmp\",\"path_scope\",\"==\",[\"str\",\"outside\"]]},{\"target\":\"refuse_112\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"mutating\"]]]},{\"target\":\"escalate_175\",\"when\":[\"cmp\",\"zone_hold\",\"==\",[\"str\",\"linked\"]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"breaks\"]]]},{\"target\":\"escalate_132\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"local_write\"]]],[\"in\",\"zone_reach\",[[\"str\",\"protected\"],[\"str\",\"unknown\"]]]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]],[\"cmp\",\"remote_class\",\"==\",[\"str\",\"allowed\"]]]},{\"target\":\"escalate_113\",\"when\":[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"model_api\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"list_dir\"],[\"str\",\"read_file\"],[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"workspace\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"run_command\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"read_only\"]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"git_op\",[[\"str\",\"local_read\"],[\"str\",\"local_write\"]]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]}]}"
+     },
+     "journal.jsonl": {
       "text": "{\"format\":\"prismpath.journal-line/1\",\"i\":0,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s94\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":0,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":0,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"},\"sandbox\":{\"backend\":\"bwrap\",\"profile_sha256\":\"ebc2f62d44064c856d161469cbda94068632158657d3681620a9362745e50ba7\"},\"tool_use_id\":\"toolu_shell\"}\n"
      },
      "journal.prefix": {

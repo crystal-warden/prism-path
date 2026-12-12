@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! The behaviour half: the same shell command over the same tree under the Python runner and this crate's runner, then
+//! The behaviour half: the same shell command over the same tree under the Python runner and the Rust runner program
+//! (`prismpath-sandbox-run`), which finds its control paths and reads its zone hold itself, then
 //! the disk, the output and the exit status compared. Every scenario also asserts what must have been refused, so two
 //! runners that both confined nothing cannot agree their way to a pass.
 
@@ -32,6 +33,7 @@ pub fn cases() -> Vec<Case> {
         ("behaviour_bwrap_control_files_are_held_alike", || scenario(&BWRAP_CONTROL_FILES, "bwrap")),
         ("behaviour_bwrap_links_and_outside_writes_are_refused_alike", || scenario(&BWRAP_OUTSIDE, "bwrap")),
         ("behaviour_profile_cache_is_read_by_both_runtimes", profile_cache),
+        ("behaviour_landlock_production_entry_applies_every_layer", every_layer_in_production),
     ]
 }
 
@@ -271,7 +273,7 @@ struct Leg {
 
 fn normalise(text: &str, root: &Path, escape: &str) -> String {
     let real = std::fs::canonicalize(root).unwrap();
-    text.replace(real.to_str().unwrap(), "<ROOT>").replace(root.to_str().unwrap(), "<ROOT>").replace(escape, "<ESCAPE>").lines().filter(|line| !line.contains("PrismPath")).collect::<Vec<_>>().join("\n")
+    text.replace(real.to_str().unwrap(), "<ROOT>").replace(root.to_str().unwrap(), "<ROOT>").replace(escape, "<ESCAPE>").lines().collect::<Vec<_>>().join("\n")
 }
 
 fn control_helper(python: &str, repo: &str, mode: &str, workspace: &Path, home: &Path) -> Value {
@@ -339,15 +341,8 @@ fn scenario(spec: &Scenario, backend: &str) {
             run.args(["-I", &format!("{repo}/prismpath/agent/sandbox_exec.py"), "--zone-hold", "zone/held.txt"]);
             run
         } else {
-            let mut run = Command::new(std::env::current_exe().unwrap());
-            run.arg("--sandbox-runner");
-            let found = control_helper(&python, &python_path_for_cross_language(&repo), "holes", &workspace, &home);
-            for bind in found["binds"].as_array().unwrap() {
-                run.args(["--control-bind", bind.as_str().unwrap()]);
-            }
-            for pin in found["pins"].as_array().unwrap() {
-                run.args(["--control-pin", pin.as_str().unwrap()]);
-            }
+            let mut run = Command::new(env!("CARGO_BIN_EXE_prismpath-sandbox-run"));
+            run.args(["--zone-hold", "zone/held.txt"]);
             run
         };
         run.args(["--workspace", workspace.to_str().unwrap(), "--profile", &profile, "--backend", backend]);
@@ -452,4 +447,24 @@ sandbox_hook.profile_for(Path(sys.argv[1]), sys.argv[2].encode())
     assert!(wrote.status.success(), "{}", String::from_utf8_lossy(&wrote.stderr));
     let from_python = profile_for(&other, b"another image", &|_| Err("Rust must not compile when Python cached".to_string())).expect("Rust reads Python's entry");
     assert_eq!(from_python, wanted);
+}
+
+/// The production entry applies every layer, and the test-only entry shows the control: with the network layers off the
+/// same command reaches a listener, so the refusal under the production entry is the layers' doing.
+fn every_layer_in_production() {
+    use prismpath_hotswap_rs::sandbox::landlock::Layers;
+    use prismpath_hotswap_rs::sandbox::landlock_run::{run_landlock, run_landlock_with_layers};
+    use prismpath_hotswap_rs::sandbox::ControlPaths;
+    if !landlock::available() {
+        return skip_or_fail("this kernel has no Landlock");
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let command = format!("exec 3<>/dev/tcp/127.0.0.1/{} && echo connected", listener.local_addr().unwrap().port());
+    let root = Scratch::new("sandbox_layers");
+    let workspace = std::fs::canonicalize(&*root).unwrap();
+    let profile = Profile::default();
+    let production = run_landlock(&command, &workspace, &profile, b"", "", &ControlPaths::default()).unwrap();
+    assert!(!String::from_utf8_lossy(&production.stdout).contains("connected"), "the production entry let a connect through");
+    let control = run_landlock_with_layers(&command, &workspace, &profile, b"", "", Layers::with(false, false, true), &ControlPaths::default()).unwrap();
+    assert!(String::from_utf8_lossy(&control.stdout).contains("connected"), "the control did not reach the listener: {}", String::from_utf8_lossy(&control.stderr));
 }

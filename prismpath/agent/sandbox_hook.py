@@ -151,10 +151,12 @@ def rewrite_command(command: str, workspace: str, cwd: str, profile, python: Opt
         from prismpath.agent import observe as observe_module
         if "socket" in observe:     # nested: the run directory is outside, so the decider records it
             parts += observe_module.socket_argv(observe["socket"], observe["session"], observe["receipt"],
-                                                observe["image_sha256"], observe["profile_sha256"])
+                                                observe["image_sha256"], observe["profile_sha256"],
+                                                observe.get("tool_use_id"))
         else:
             parts += observe_module.argv(observe["run_dir"], observe["session"], observe["receipt"],
-                                         observe["image_sha256"], observe["profile_sha256"])
+                                         observe["image_sha256"], observe["profile_sha256"],
+                                         observe.get("tool_use_id"))
     parts += ["--", command]
     return " ".join(shlex.quote(part) for part in parts)
 
@@ -169,7 +171,8 @@ def sandbox_input(hook_input: Mapping[str, Any], workspace: str, profile, python
         raise SandboxRefused("the Bash call has no command to sandbox")
     cwd = hook_input.get("cwd") if isinstance(hook_input.get("cwd"), str) and hook_input.get("cwd") else workspace
     out = dict(tool_input)
-    out["command"] = rewrite_command(tool_input["command"], workspace, cwd, profile, python, call_timeout_s(tool_input), observe, runner, backend, control_paths,
+    named = {**observe, "tool_use_id": hook_input.get("tool_use_id")} if observe else observe    # the id the runner reports back
+    out["command"] = rewrite_command(tool_input["command"], workspace, cwd, profile, python, call_timeout_s(tool_input), named, runner, backend, control_paths,
                                     held)
     return out
 

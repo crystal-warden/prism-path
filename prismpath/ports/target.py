@@ -130,15 +130,41 @@ class TargetKind:
 
 
 class Adapter:
-    """The base every adapter extends. A subclass sets `kind` and overrides `activate` and `deactivate`."""
+    """The base every adapter extends. A subclass sets `kind` and overrides `activate` and `deactivate`.
+
+    This class is the one place that names every optional member an adapter may have, with the default a kind that
+    does not have it gets. The machine reads each of these members directly and never probes for them, so an adapter
+    that says nothing gets the safe side of each default.
+
+    `reset_runs_fallback` is false here, the side that does not widen: a contained PEP of an adapter that does not say
+    otherwise reports that no fallback policy runs (C15, H1). A kind whose reset runs the fallback policy sets it true
+    in its own class. `floor_in_runtime` is false for a runtime that does not load the action floor itself (C6)."""
     kind: str = ""
     home: Optional[str] = None
     qualification: Optional[dict] = None
     body_bound: int = 16777215
     floor_layout: Optional[bytes] = None
-    # C15: false for a runtime whose reset attaches the action floor alone, so a contained PEP does not report that
-    # the fallback policy runs (H1) while only the floor does.
-    reset_runs_fallback: bool = True
+    domain: Optional[bytes] = None              # P4: the domain document this adapter names itself, over its kind's
+    layout: Optional[Any] = None                # P4: the layout a kind that cannot decide was built for
+    reset_runs_fallback: bool = False
+    floor_in_runtime: bool = False
+
+    def readings(self) -> list:
+        """H5: the readings another process of the home decided since the last call. None unless the kind spools."""
+        return []
+
+    def floor_counts(self) -> Tuple[int, int]:
+        """AF7: the floor answers and overrides another process of the home counted since the last call."""
+        return (0, 0)
+
+    def floor_unable_events(self) -> list:
+        """The unable floor events another process of the home or an edge loader spooled. None unless it spools."""
+        return []
+
+    def pin_floor(self, floor_set: Any = None) -> Any:
+        """SI11: keep a newly applied action floor where a reset can attach it. Nothing for a runtime with no reset
+        program."""
+        return None
 
     def check(self, artifact: str, body: bytes, staged: Mapping[str, Tuple[Any, bytes]]) -> Optional[str]:
         """The target's own check of one staged artifact against the rest of the staged release, which maps

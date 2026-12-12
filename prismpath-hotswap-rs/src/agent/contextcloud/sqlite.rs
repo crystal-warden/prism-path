@@ -477,7 +477,7 @@ impl Log {
 /// The checksum SQLite keeps over the log: pairs of 32 bit words, in the byte order the log's magic names.
 fn checksum(bytes: &[u8], mut first: u32, mut second: u32, big: bool) -> (u32, u32) {
     let word = |chunk: &[u8]| if big { u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) } else { u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) };
-    for pair in bytes.chunks_exact(8) {
+    for pair in bytes.as_chunks::<8>().0 {
         first = first.wrapping_add(word(&pair[..4])).wrapping_add(second);
         second = second.wrapping_add(word(&pair[4..])).wrapping_add(first);
     }

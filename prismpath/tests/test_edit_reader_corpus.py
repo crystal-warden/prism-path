@@ -9,6 +9,7 @@ Context Cloud demo project and is skipped where it is not."""
 import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,9 @@ import pytest
 from prismpath.tests._repo import repo_file
 
 CORPUS = repo_file("prismpath", "portable", "conformance", "edit_reader.json")
+# The readings are Python's syntax trees, which differ between minor releases (a type alias statement is new in 3.12).
+SAME_PYTHON = pytest.mark.skipif(json.loads(CORPUS.read_text(encoding="utf-8"))["python"] != f"{sys.version_info[0]}.{sys.version_info[1]}",
+                                 reason="the corpus was written by another Python minor release, whose syntax trees differ")
 
 
 def _generator():
@@ -26,6 +30,7 @@ def _generator():
     return module
 
 
+@SAME_PYTHON
 def test_every_case_is_read_as_the_corpus_records_it():
     generator = _generator()
     corpus = json.loads(CORPUS.read_text(encoding="utf-8"))

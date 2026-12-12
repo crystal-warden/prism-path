@@ -56,7 +56,7 @@ impl Sources {
                 return None;
             }
             let data = std::fs::read(&real).ok()?;
-            if super::cache::sha256_bytes(&data) != *self.shas.get(rel)? {
+            if crate::sha256_hex(&data) != *self.shas.get(rel)? {
                 return None;
             }
             pyast::parse(&String::from_utf8(data).ok()?).ok().map(Rc::new)

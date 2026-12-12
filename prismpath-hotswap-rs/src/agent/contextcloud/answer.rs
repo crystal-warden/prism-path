@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use super::{MAX_ENGINES, MIN_WIDENING_RULES};
+use crate::pyval::value_is_lower_hex;
 
 /// Which way a function is asked about: whether it reaches the protected set, whether the protected set reaches it,
 /// or whether the protected reach could run a function of the name an edit adds.
@@ -205,10 +206,6 @@ pub fn clean_disagreement(item: &Value) -> Option<Value> {
     Some(json!({"engine": engine, "edges": edges?}))
 }
 
-fn is_digest(value: &Value) -> bool {
-    value.as_str().is_some_and(|text| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-}
-
 /// `_answer_info`: what a `reaches --json` answer says beside its certainty, checked. `None` when any of it is
 /// malformed, or when a `no` lacks what it must carry.
 fn answer_info(data: &Map<String, Value>, direction: Direction, certainty: &str) -> Option<Map<String, Value>> {
@@ -232,7 +229,7 @@ fn answer_info(data: &Map<String, Value>, direction: Direction, certainty: &str)
             return None;
         }
         info.insert("rules".to_string(), Value::from(rules));
-        let digest = data.get("index_digest").filter(|value| is_digest(value))?;
+        let digest = data.get("index_digest").filter(|value| value_is_lower_hex(Some(value), 64))?;
         info.insert("digest".to_string(), digest.clone());
     }
     if absorbed && certainty == "none" {

@@ -19,8 +19,13 @@
 //! ```
 //!
 //! An empty install set (IS1) withdraws its kind: the PEP then holds none of that kind at that `seq`, its install
-//! id counts zeros for it, and the next set of the kind replaces nothing, so its `replaces` is empty. That is the
-//! C core's reading of the spec, which the Python machine is to follow.
+//! id counts zeros for it, and the next set of the kind replaces nothing, so its `replaces` is empty. The record keeps
+//! the empty set as the set it names for the kind, so the same statement again changes nothing.
+//!
+//! The install part is the Python PEP's format and no other: the marks list the `streams` a release was committed on, a
+//! held set carries its `set_id`, and the record has no member the Python record has not. A part written in an older
+//! form does not read, so it is lost as any part is that no copy of reads (`dist:install-lost`), and it is never
+//! migrated. `tests/test_install_format_cross_language.rs` holds the bytes against Python's.
 //!
 //! Files, under the PEP's `dist/` directory and its second medium (`copy`, `dist/install-copy` when the
 //! deployment gives none), each written whole:
@@ -31,19 +36,27 @@
 //!                       <copy>/blobs/
 //! install/staged.json   the staged install sets, at most one per install kind (IS4)
 //! install/rates.json    the rate counts of AF8, and the same document at <copy>/rates.json
-//! marks.json            the marks of the anchor part: an install statement was held (IS9), a ceiling is held
-//!                       (IS10) and a release was committed (L2)
+//! marks.json            the marks of the anchor part: an install statement was held (IS9), a ceiling was (IS10)
+//!                       and the streams a release was committed on (L2)
 //! witness.json          SI2: the signed witness of the install state, here and at <copy>/witness.json
 //! ```
 
+mod held;
+mod marks;
+mod reader;
+
+use held::HeldSetDoc;
+pub use marks::{older_forms_closed, older_forms_closed_at, read_marks, Marks};
+pub use reader::load_installed;
 use super::envelope::{self as env, Entry, Envelope};
 use super::pep::HeldDoc;
 use super::trust::TrustStore;
 use super::{
-    load, require, ArtifactKind, Canon2Tag, CeilingFormat, ChangeBasis, Hex64, InstallChangeFormat, InstallTrustFormat, MarksFormat, MaybeHex64, Meta, PepView,
+    load, require, ArtifactKind, Canon2Tag, CeilingFormat, ChangeBasis, Hex64, InstallChangeFormat, InstallTrustFormat, MaybeHex64, Meta, PepView,
     RecordFormat, Refused, SortedSet, StagedSetsFormat, TargetKind, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
 };
-use crate::host::{atomic_write_private_bytes, HostError};
+use crate::host_io::{atomic_write_private_bytes, HostError};
+use crate::pyval::is_lower_hex;
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_rs::canon2::{codec, Doc};
 use serde::de;
@@ -577,9 +590,8 @@ pub fn takes_floor(kind: TargetKind, layout: Option<&[u8]>) -> bool {
 
 /// IS10: what a PEP holds of its install part. `keys` and `operators` map a key id to its public key. `retired` is
 /// the retired install and operator key ids, oldest first, at most 8. `seqs` is the install sequence of each set
-/// kind, `sets` the set held of each, None when none is (also after the empty set), and `applied` the set id of
-/// the set last applied of each kind, the empty set included, so the same statement again changes nothing (IS6).
-/// `answers` and `overrides` are the counts of H10. `domain` is the hash of the reading domain the anchor named
+/// kind, `sets` the set held of each, None when none is. The empty set a kind was withdrawn with is held as a set, so
+/// the same statement again changes nothing (IS6). `answers` and `overrides` are the counts of H10. `domain` is the hash of the reading domain the anchor named
 /// (P4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
@@ -591,7 +603,6 @@ pub struct Record {
     pub trust_id: Option<Hex64>,
     pub seqs: [i64; 3],
     pub sets: [Option<InstallSet>; 3],
-    pub applied: [Option<Hex64>; 3],
     pub answers: u32,
     pub overrides: u32,
     pub unable: u32,
@@ -603,7 +614,6 @@ pub struct Record {
 #[serde(deny_unknown_fields)]
 struct RecordDoc {
     answers: u32,
-    applied: BTreeMap<String, Option<Hex64>>,
     domain: Hex64,
     encoding: Canon2Tag,
     format: RecordFormat,
@@ -612,7 +622,7 @@ struct RecordDoc {
     overrides: u32,
     retired: Vec<Hex64>,
     seqs: BTreeMap<String, i64>,
-    sets: BTreeMap<String, Option<SetDoc>>,
+    sets: BTreeMap<String, Option<HeldSetDoc>>,
     threshold: i64,
     trust_id: MaybeHex64,
     trust_seq: i64,
@@ -649,7 +659,6 @@ impl Record {
             trust_id: None,
             seqs: [0; 3],
             sets: [None, None, None],
-            applied: [None, None, None],
             answers: 0,
             overrides: 0,
             unable: 0,
@@ -657,7 +666,13 @@ impl Record {
         }
     }
 
+    /// The set held of `kind`, None when none is or the empty set withdrew the kind.
     pub fn held(&self, kind: SetKind) -> Option<&InstallSet> {
+        self.sets[kind.index()].as_ref().filter(|set| !set.is_empty_set())
+    }
+
+    /// The set the record names for `kind`, the empty set a withdrawal left included.
+    pub fn named(&self, kind: SetKind) -> Option<&InstallSet> {
         self.sets[kind.index()].as_ref()
     }
 
@@ -665,15 +680,10 @@ impl Record {
         self.seqs[kind.index()]
     }
 
-    pub fn applied(&self, kind: SetKind) -> Option<&Hex64> {
-        self.applied[kind.index()].as_ref()
-    }
-
     fn document(&self) -> RecordDoc {
         let names = |kind: SetKind| kind.name().to_string();
         RecordDoc {
             answers: self.answers,
-            applied: SetKind::ALL.iter().map(|kind| (names(*kind), self.applied[kind.index()].clone())).collect(),
             domain: self.domain.clone(),
             encoding: Canon2Tag,
             format: RecordFormat,
@@ -682,7 +692,7 @@ impl Record {
             overrides: self.overrides,
             retired: self.retired.clone(),
             seqs: SetKind::ALL.iter().map(|kind| (names(*kind), self.seqs[kind.index()])).collect(),
-            sets: SetKind::ALL.iter().map(|kind| (names(*kind), self.sets[kind.index()].as_ref().map(|set| set.doc.clone()))).collect(),
+            sets: SetKind::ALL.iter().map(|kind| (names(*kind), self.sets[kind.index()].as_ref().map(|set| HeldSetDoc::of(&set.doc)))).collect(),
             threshold: self.threshold,
             trust_id: MaybeHex64(self.trust_id.clone()),
             trust_seq: self.trust_seq,
@@ -696,8 +706,7 @@ impl Record {
         let kinds: BTreeSet<String> = SetKind::ALL.iter().map(|kind| kind.name().to_string()).collect();
         require(
             doc.seqs.keys().cloned().collect::<BTreeSet<_>>() == kinds
-                && doc.sets.keys().cloned().collect::<BTreeSet<_>>() == kinds
-                && doc.applied.keys().cloned().collect::<BTreeSet<_>>() == kinds,
+                && doc.sets.keys().cloned().collect::<BTreeSet<_>>() == kinds,
             "an install record names each set kind",
         )?;
         require(
@@ -719,13 +728,17 @@ impl Record {
             trust_id: doc.trust_id.0.clone(),
             seqs: SetKind::ALL.map(|kind| doc.seqs[&at(kind)]),
             sets: [None, None, None],
-            applied: SetKind::ALL.map(|kind| doc.applied[&at(kind)].clone()),
             answers: doc.answers,
             overrides: doc.overrides,
             unable: doc.unable,
             domain: doc.domain.clone(),
         };
-        let named = SetKind::ALL.map(|kind| doc.sets[&at(kind)].clone());
+        let mut named = [None, None, None];
+        for kind in SetKind::ALL {
+            if let Some(held) = doc.sets[&at(kind)].clone() {
+                named[kind.index()] = Some(held.read().ok_or_else(|| Refused::new(BAD_FORMAT, "an install record's held set".to_string()))?);
+            }
+        }
         Ok((record, named))
     }
 
@@ -783,7 +796,7 @@ impl Record {
     pub fn install_id(&self) -> [u8; 16] {
         let mut out = Vec::with_capacity(160);
         for set in &self.sets {
-            match set {
+            match set.as_ref().filter(|set| !set.is_empty_set()) {
                 Some(set) => {
                     out.extend_from_slice(&set.set_id().raw());
                     out.extend_from_slice(&(set.seq() as u64).to_le_bytes());
@@ -1042,49 +1055,6 @@ struct StagedSetsDoc {
     sets: BTreeMap<String, SetDoc>,
 }
 
-/// The marks of the anchor part (IS9, IS10, L2), each set once and never cleared but the ceiling's, which is the
-/// mark that a ceiling is held and goes with the empty ceiling (the C core's reading).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Marks {
-    pub ceiling: bool,
-    pub encoding: Canon2Tag,
-    pub format: MarksFormat,
-    pub install: bool,
-    pub legacy: bool,
-}
-
-/// L2, IS9, SI3: whether the older signed forms are closed in the state directory whose `dist/` is `dist`: a release
-/// was committed or an install statement held there, or the marks do not read, which is answered the same way. The
-/// witness's marks count beside `marks.json`, and a provisioned directory with neither fails closed.
-pub fn older_forms_closed(dist: &str) -> bool {
-    let (mut install, mut legacy, marks_exists) = match std::fs::read(format!("{dist}/marks.json")) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, false, false),
-        Err(_) => return true,
-        Ok(raw) => match load::<Marks>(&raw, "marks") {
-            Ok(marks) => (marks.install, marks.legacy, true),
-            Err(_) => return true,
-        },
-    };
-    if let Some(witnessed) = witness_marks_unchecked(dist) {
-        install |= witnessed.install;
-        legacy |= witnessed.legacy;
-        return install || legacy;
-    }
-    if !marks_exists && std::path::Path::new(&format!("{dist}/anchor.json")).exists() {
-        return true;
-    }
-    install || legacy
-}
-
-/// SI3: the marks `dist/witness.json` names, read without checking its signature. A witness only adds marks, so an
-/// unchecked one can make a reader refuse more and never less.
-fn witness_marks_unchecked(dist: &str) -> Option<WitnessMarks> {
-    let raw = std::fs::read(format!("{dist}/witness.json")).ok()?;
-    let doc: WitnessDoc = load(&raw, "witness").ok()?;
-    Some(doc.marks)
-}
-
 // ------------------------------------------------------------------ SI2, SI3, SI6: witness and modes
 
 /// SI2: the sequence floor of each install kind kept in the witness, never lowered.
@@ -1100,18 +1070,19 @@ impl Floors {
     }
 }
 
-/// SI2: the marks stored in the witness document.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// SI2: the marks stored in the witness document, the streams in the order the document lists them (a writer lists them
+/// sorted).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WitnessMarks {
     pub ceiling: bool,
     pub install: bool,
-    pub legacy: bool,
+    pub streams: Vec<String>,
 }
 
-impl From<Marks> for WitnessMarks {
-    fn from(marks: Marks) -> WitnessMarks {
-        WitnessMarks { ceiling: marks.ceiling, install: marks.install, legacy: marks.legacy }
+impl From<&Marks> for WitnessMarks {
+    fn from(marks: &Marks) -> WitnessMarks {
+        WitnessMarks { ceiling: marks.ceiling, install: marks.install, streams: marks.streams.iter().cloned().collect() }
     }
 }
 
@@ -1150,9 +1121,6 @@ fn witness_pae(unsigned: &[u8]) -> Vec<u8> {
     out
 }
 
-fn is_hex128(text: &str) -> bool {
-    text.len() == 128 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn owed_event_name(name: &str) -> Option<&'static str> {
     match name {
@@ -1199,7 +1167,7 @@ impl Witness {
             floors,
             format: WitnessFormat,
             gen: self.gen,
-            marks: self.marks,
+            marks: self.marks.clone(),
             node: self.node.clone(),
             owed,
             prior: MaybeHex64(self.prior.clone()),
@@ -1231,7 +1199,7 @@ impl Witness {
     /// under the key it names, else None.
     pub fn read(raw: &[u8], node: Option<&[u8; 32]>) -> Option<Witness> {
         let doc: WitnessDoc = load(raw, "witness").ok()?;
-        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_hex128(&doc.sig) {
+        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_lower_hex(&doc.sig, 128) {
             return None;
         }
         let expected_floors: BTreeSet<&str> = [
@@ -1264,7 +1232,7 @@ impl Witness {
             floors: doc.floors.clone(),
             format: doc.format,
             gen: doc.gen,
-            marks: doc.marks,
+            marks: doc.marks.clone(),
             node: doc.node.clone(),
             owed: doc.owed.clone(),
             prior: doc.prior.clone(),
@@ -1320,7 +1288,6 @@ pub fn read_witness(paths: &[String], node: Option<&[u8; 32]>) -> (Option<Witnes
 
 /// SI6: the directories of `paths` that exist and are group or other writable, or not owned by the effective uid.
 pub fn exposed(paths: &[String]) -> Vec<String> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: POSIX geteuid() has no preconditions and never fails.
@@ -1339,16 +1306,10 @@ pub fn exposed(paths: &[String]) -> Vec<String> {
         }
         found
     }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-        Vec::new()
-    }
 }
 
 /// SI6: set every directory under `paths` to mode 0700 and every file in them to mode 0600 recursively.
 pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fn walk(dir: &std::path::Path) -> Result<(), HostError> {
@@ -1373,10 +1334,6 @@ pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-    }
     Ok(())
 }
 
@@ -1391,79 +1348,6 @@ struct WitnessPatch {
 
 fn get(directory: &str, name: &Hex64) -> Option<Vec<u8>> {
     std::fs::read(format!("{directory}/{name}")).ok().filter(|data| Hex64::of(data) == *name)
-}
-
-/// The write of an install file that fails once, for the tests of a failed write at a site a whole file cannot be
-/// made unwritable for, since an earlier write of the same file in the same call has to take. Only with the
-/// `test-support` feature, which the crate's own tests turn on and no build of it does.
-#[cfg(feature = "test-support")]
-pub mod fault {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
-        static CUT: RefCell<Option<usize>> = const { RefCell::new(None) };
-    }
-
-    /// A power cut: the `nth` write from now (1 for the next) and every write after it do not reach the store, on
-    /// this thread, until `restore`. The writes before it took, so the store holds what a cut there leaves.
-    pub fn cut(nth: usize) {
-        CUT.with(|cut| *cut.borrow_mut() = Some(nth));
-    }
-
-    /// The power is back: no write is cut any more.
-    pub fn restore() {
-        CUT.with(|cut| *cut.borrow_mut() = None);
-    }
-
-    /// Whether a cut has come, so nothing reaches the store, a removal neither.
-    pub(crate) fn is_cut() -> bool {
-        CUT.with(|cut| *cut.borrow() == Some(0))
-    }
-
-    pub(crate) fn cut_off() -> bool {
-        CUT.with(|cut| {
-            let mut cut = cut.borrow_mut();
-            match cut.as_mut() {
-                Some(left) if *left <= 1 => {
-                    *left = 0;
-                    true
-                }
-                Some(left) => {
-                    *left -= 1;
-                    false
-                }
-                None => false,
-            }
-        })
-    }
-
-    /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
-    pub fn fail_write(suffix: &str, nth: usize) {
-        ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
-    }
-
-    /// Whether a failure is still armed, so the armed write has not come.
-    pub fn pending() -> bool {
-        ARMED.with(|armed| armed.borrow().is_some())
-    }
-
-    pub(crate) fn fails(path: &str) -> bool {
-        ARMED.with(|armed| {
-            let mut armed = armed.borrow_mut();
-            match armed.as_mut() {
-                Some((suffix, nth)) if path.ends_with(suffix.as_str()) => {
-                    *nth -= 1;
-                    let now = *nth == 0;
-                    if now {
-                        *armed = None;
-                    }
-                    now
-                }
-                _ => false,
-            }
-        })
-    }
 }
 
 fn write(path: &str, data: &[u8]) -> Result<(), HostError> {
@@ -1564,7 +1448,7 @@ impl Installed {
         if let Some(witness) = &self.witness {
             self.marks.ceiling |= witness.marks.ceiling;
             self.marks.install |= witness.marks.install;
-            self.marks.legacy |= witness.marks.legacy;
+            self.marks.streams.extend(witness.marks.streams.iter().cloned());
         }
         there
     }
@@ -1585,17 +1469,13 @@ impl Installed {
             }
             floors.trust = floors.trust.max(raised.trust);
         }
-        let marks = match patch.marks {
-            Some(marks) => WitnessMarks {
-                ceiling: marks.ceiling,
-                install: marks.install || old.marks.install,
-                legacy: marks.legacy || old.marks.legacy,
-            },
-            None => WitnessMarks {
-                ceiling: self.marks.ceiling,
-                install: self.marks.install || old.marks.install,
-                legacy: self.marks.legacy || old.marks.legacy,
-            },
+        // a mark is never cleared (IS9), so the witness keeps every mark and every stream it already named
+        let wanted = patch.marks.unwrap_or_else(|| WitnessMarks::from(&self.marks));
+        let streams: BTreeSet<String> = old.marks.streams.iter().chain(wanted.streams.iter()).cloned().collect();
+        let marks = WitnessMarks {
+            ceiling: wanted.ceiling || old.marks.ceiling,
+            install: wanted.install || old.marks.install,
+            streams: streams.into_iter().collect(),
         };
         let new = Witness {
             node,
@@ -1630,7 +1510,7 @@ impl Installed {
     /// SI3, SI6: the witness is lost or the store is exposed. Every mark is set and the record is lost (IS10), and
     /// the PEP holds no install set until it is provisioned.
     pub fn lose_all(&mut self) {
-        self.marks = Marks { ceiling: true, install: true, legacy: true, ..Marks::default() };
+        self.marks = Marks { ceiling: true, install: true, ..Marks::default() };
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, true, true, None);
         self.lost_named = [None, None, None];
         self.staged.clear();
@@ -1642,28 +1522,34 @@ impl Installed {
     }
 
     fn read_marks(&mut self) {
-        self.marks = match std::fs::read(format!("{}/marks.json", self.dist)) {
-            Err(_) => Marks::default(),
-            // IS9, IS10: a mark that does not read is taken as set, so a lost file never reopens anything
-            Ok(raw) => load::<Marks>(&raw, "marks").unwrap_or(Marks { ceiling: true, install: true, legacy: true, ..Marks::default() }),
-        };
+        let (ceiling, install, streams, _readable) = read_marks(&self.dist);
+        self.marks = Marks { ceiling, install, streams, ..Marks::default() };
     }
 
-    /// Set the marks of the anchor part, durably before anything they guard (IS9, L2, SI4: witness first), and the
-    /// ceiling's mark to whether a ceiling is held (IS10).
-    pub fn mark(&mut self, install: bool, legacy: bool, ceiling: Option<bool>) -> Result<(), HostError> {
-        let marks = Marks {
-            install: self.marks.install || install,
-            legacy: self.marks.legacy || legacy,
-            ceiling: ceiling.unwrap_or(self.marks.ceiling),
-            ..self.marks
-        };
-        let witness_marks = WitnessMarks::from(marks);
-        let witness_matches = self.witness.as_ref().is_some_and(|witness| witness.marks == witness_marks);
-        if marks == self.marks && witness_matches && std::path::Path::new(&format!("{}/marks.json", self.dist)).exists() {
+    /// Set the marks of the anchor part, durably before anything they guard (IS9, SI4: witness first). A mark is
+    /// never cleared, and the write is made only when a mark changes (`Installed.mark`).
+    pub fn mark(&mut self, install: bool, ceiling: bool) -> Result<(), HostError> {
+        let marks = Marks { install: self.marks.install || install, ceiling: self.marks.ceiling || ceiling, ..self.marks.clone() };
+        self.write_marks(marks)
+    }
+
+    /// L2: a release was committed on `stream`, so the older forms stay refused on it whatever provisioning follows.
+    /// Set before the commit's floor is written, and never cleared.
+    pub fn mark_stream(&mut self, stream: &str) -> Result<(), HostError> {
+        if self.marks.streams.contains(stream) {
             return Ok(());
         }
-        self.write_witness(WitnessPatch { marks: Some(witness_marks), ..WitnessPatch::default() })?;
+        let mut marks = self.marks.clone();
+        marks.streams.insert(stream.to_string());
+        self.write_marks(marks)
+    }
+
+    /// The witness first, then `marks.json`, and only then memory, so a write that fails leaves memory as the disk is.
+    fn write_marks(&mut self, marks: Marks) -> Result<(), HostError> {
+        if marks == self.marks {
+            return Ok(());
+        }
+        self.write_witness(WitnessPatch { marks: Some(WitnessMarks::from(&marks)), ..WitnessPatch::default() })?;
         let raw = codec::to_bytes(&marks).map_err(|error| HostError::Canonical(format!("marks: {error}")))?;
         write(&format!("{}/marks.json", self.dist), &raw)?;
         self.marks = marks;
@@ -1727,6 +1613,11 @@ impl Installed {
         let mut lost = Vec::new();
         for kind in SetKind::ALL {
             let Some(doc) = &named_sets[kind.index()] else { continue };
+            if doc.statements.keys().all(|name| *name == AsName::None) {
+                // IS6: a kind the empty set withdrew holds nothing to read, and stays named
+                record.sets[kind.index()] = Some(InstallSet { kind, doc: doc.clone(), envelopes: BTreeMap::new(), bodies: BTreeMap::new(), change_body: None });
+                continue;
+            }
             match self.read_set(kind, doc, true) {
                 Some(set) => record.sets[kind.index()] = Some(set),
                 None => {
@@ -1749,22 +1640,23 @@ impl Installed {
     /// holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when it held one.
     /// The record stays in memory without the sets it held: its install keys, operator keys, retired ids, install
     /// trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
-    /// provisioning over a held record is. A dropped set is forgotten, its set id too (`applied`), so it comes back
-    /// only at a new `seq`, and so is a set `load` found lost (`lost`). A kind the empty set withdrew keeps that
+    /// provisioning over a held record is. A dropped set is named nowhere, a set `load` found lost included, so it comes
+    /// back only at a new `seq`. A kind the empty set withdrew keeps that
     /// withdrawal. Nothing is written here, so a reader changes nothing on disk. The PEP makes the drop durable with
     /// `forget_domain`. True when the record was dropped here.
-    pub fn hold_domain(&mut self, domain: &Hex64, lost: &[SetKind]) -> bool {
+    pub fn hold_domain(&mut self, domain: &Hex64) -> bool {
         let Some(record) = self.record.as_mut() else { return false };
         if &record.domain == domain {
             return false;
         }
-        self.dropped = !lost.is_empty() || !self.staged.is_empty() || record.sets.iter().flatten().any(|set| !set.is_empty_set());
-        // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
-        self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
-        for kind in SetKind::ALL {
-            // a set held, or lost at this start (`lost`, IS10), is forgotten with its set id; a withdrawal is kept
-            if record.sets[kind.index()].take().is_some() || lost.contains(&kind) {
-                record.applied[kind.index()] = None;
+        self.dropped = self.lost_named.iter().any(Option::is_some)
+            || !self.staged.is_empty()
+            || record.sets.iter().flatten().any(|set| !set.is_empty_set());
+        // a ceiling lost already (IS10) stays lost, and so does one held now; only a withdrawn one is not
+        self.ceiling_lost |= record.held(SetKind::Ceiling).is_some();
+        for slot in &mut record.sets {
+            if slot.as_ref().is_some_and(|set| !set.is_empty_set()) {
+                *slot = None;
             }
         }
         (self.record_lost, self.lost_ceiling, self.lost_named) = (true, None, [None, None, None]);
@@ -1951,10 +1843,9 @@ impl Installed {
     /// crash between the first ceiling's mark and its record is no lost ceiling (Python's `seqs[CEILING]` test). The
     /// empty ceiling clears the mark, and a provisioning with a key set that shares no key starts the sequences again.
     pub fn named_lost(&self, record: &Record) -> bool {
-        // a withdrawal keeps its set id (`applied`) and names no lost set, so it is no lost ceiling whatever order the
-        // mark and the record reached the disk in; a ceiling dropped for another domain keeps no id (`hold_domain`)
-        record.held(SetKind::Ceiling).is_none() && self.marks.ceiling && record.seq(SetKind::Ceiling) > 0
-            && (record.applied(SetKind::Ceiling).is_none() || self.lost_named[SetKind::Ceiling.index()].is_some())
+        // a withdrawal is the empty set the record names, so it is no lost ceiling whatever order the mark and the
+        // record reached the disk in
+        record.named(SetKind::Ceiling).is_none() && self.marks.ceiling && record.seq(SetKind::Ceiling) > 0
     }
 
     pub fn save(&mut self, record: Record) -> Result<(), HostError> {
@@ -1967,23 +1858,26 @@ impl Installed {
     /// left behind, so a set whose apply did not take is never reported at the resend of the set held before it.
     pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
-        if let Some((kind, event)) = owed {
-            owing.insert(kind, event);
-        }
-        self.save_with(record, owing)
+        owing.extend(owed);
+        let floor_held = matches!(owed, Some((SetKind::Floor, _))) && record.sets[SetKind::Floor as usize].is_some();
+        self.save_with(record, owing)?;
+        super::rate_book::Book::begin_if(floor_held, self.paths("rates.json"))
     }
 
     /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
     pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
         owing.extend(owed);
-        self.save_with(record, owing)
+        self.save_with(record, owing).and_then(|()| super::rate_book::Book::begin(self.paths("rates.json"))) // a pair holds a floor
     }
 
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
     pub fn save_provisioned(&mut self, record: Record) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
-        owing.retain(|kind, _| record.applied(*kind).is_some());
+        // SI8: a set lost at start that nothing has replaced stays named, so its owed event stays
+        owing.retain(|kind, _| {
+            record.named(*kind).is_some() || self.lost_named[kind.index()].as_ref().is_some_and(|lost| lost.seq == record.seq(*kind))
+        });
         self.save_with(record, owing)
     }
 
@@ -1994,8 +1888,8 @@ impl Installed {
         let mut named = self.lost_named.clone();
         for kind in SetKind::ALL {
             match &named[kind.index()] {
-                Some(lost) if record.held(kind).is_none() && record.seq(kind) == lost.seq => {
-                    doc.sets.insert(kind.name().to_string(), Some(lost.clone()));
+                Some(lost) if record.named(kind).is_none() && record.seq(kind) == lost.seq => {
+                    doc.sets.insert(kind.name().to_string(), Some(HeldSetDoc::of(lost)));
                 }
                 _ => named[kind.index()] = None,
             }
@@ -2075,7 +1969,7 @@ impl Installed {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash)) {
-                    let _ = crate::host::remove_file(entry.path());
+                    let _ = crate::host_io::remove_file(entry.path());
                 }
             }
         }
@@ -2094,7 +1988,7 @@ impl Installed {
             ..WitnessPatch::default()
         })?;
         for path in self.record_paths().into_iter().chain([format!("{}/staged.json", self.dir)]) {
-            match crate::host::remove_file(&path) {
+            match crate::host_io::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(HostError::Io(format!("{path}: {error}"))),
@@ -2116,7 +2010,7 @@ impl Installed {
     pub fn floor_lost(&self) -> bool {
         !self.record_lost
             && self.record.as_ref().is_some_and(|record| {
-                record.seq(SetKind::Floor) > 0 && record.held(SetKind::Floor).is_none_or(InstallSet::is_empty_set)
+                record.seq(SetKind::Floor) > 0 && record.held(SetKind::Floor).is_none()
             })
     }
 
@@ -2125,6 +2019,22 @@ impl Installed {
         if self.record_lost {
             return None;
         }
+        self.record.as_ref().and_then(|record| record.held(kind))
+    }
+
+    /// IS6: (`seq`, envelope ids) of each set lost at start that nothing has replaced since.
+    pub fn lost_ids(&self) -> BTreeMap<SetKind, (i64, BTreeSet<Hex64>)> {
+        SetKind::ALL
+            .iter()
+            .filter_map(|kind| {
+                let lost = self.lost_named[kind.index()].as_ref()?;
+                Some((*kind, (lost.seq, lost.statements.values().map(|held| held.envelope_id.clone()).collect())))
+            })
+            .collect()
+    }
+
+    /// The held set of `kind` whether or not the record is lost, as a reader of the record alone sees it.
+    pub fn held_unchecked(&self, kind: SetKind) -> Option<&InstallSet> {
         self.record.as_ref().and_then(|record| record.held(kind))
     }
 

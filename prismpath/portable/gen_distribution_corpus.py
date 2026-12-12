@@ -861,7 +861,7 @@ def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
                "not_before": NOT_BEFORE, "policy_sha256": canon.sha256_hex(body),
                "release": env.release_id([("policy.core", canon.sha256_hex(body))]), "replaces": "", "seq": 1,
                "stream": STREAM, "targets": [kind], "widens": False}
-        case = {"case": 323, "name": f"323_{name}", "runs_on": spec[323]["runs_on"], "trust": trust_store().document(),
+        case = {"case": 323, "name": f"323_{name}", "runs_on": [one for one in spec[323]["runs_on"] if kind == "gateway" or one != "R"], "trust": trust_store().document(),
                 "pep": pep_document(verifier.PepView(kind, STREAM)), "now": NOW,
                 "sealed": env.seal(canon2.dumps(doc), [test_key("A")]).hex(), "body": body.hex()}
         case["expect"] = replay(case)
@@ -1132,6 +1132,7 @@ def build_floor_voice(spec: Dict[int, dict]) -> List[dict]:
 
 
 def build() -> dict:
+    from prismpath.portable.gen_threshold_corpus import build_threshold      # it reads this module's own helpers
     spec = spec_cases()
     cases = build_cases("host", spec) + build_cases("mesh", spec)
     release_ids = []
@@ -1142,13 +1143,12 @@ def build() -> dict:
         release_ids.append({"case": 115, "name": f"115_{name}", "runs_on": spec[115]["runs_on"],
                             "artifacts": [list(pair) for pair in artifacts], "release": env.release_id(artifacts)})
     assert release_ids[0]["release"] != release_ids[1]["release"]
-
     return {"format": "prismpath.dist-corpus/1", "spec": "docs/design/spec-policy-distribution.md",
             "note": "Each case is bytes in and the Python verifier's result out. Every implementation named in "
                     "runs_on replays it and must report exactly the expected cause, unchanged flag, time floor "
                     "and envelope id. Keys come from fixed seeds (gen_distribution_corpus.test_key).",
-            "cases": cases + build_kind_domain(spec), "release_ids": release_ids, "frames": build_frames(spec, cases),
-            "widening": build_widening(spec), "commits": build_commits(spec),
+            "cases": cases + build_kind_domain(spec) + build_threshold(spec), "release_ids": release_ids,
+            "frames": build_frames(spec, cases), "widening": build_widening(spec), "commits": build_commits(spec),
             "floor_voice": build_floor_voice(spec), "reconcile_deadline": build_reconcile_deadline(spec)}
 
 

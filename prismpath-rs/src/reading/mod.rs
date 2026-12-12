@@ -37,7 +37,6 @@ pub mod scan;
 pub mod session;
 pub mod tables;
 pub mod unicode;
-pub mod unicode_tables;
 pub mod zone;
 
 use serde_json::{json, Map, Value};

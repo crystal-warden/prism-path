@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::normalize::{normalization_hash, normalize};
 use super::pattern::{Flags, Pattern, Search};
-use super::unicode::{self, py_repr};
+use crate::unicode::{self, py_repr};
 
 /// Text heading toward a model or tool.
 pub const INBOUND: &str = "inbound";

@@ -17,7 +17,6 @@ use prismpath_rs::reading::posix;
 use serde_json::{json, Value};
 
 use super::answer::{Answer, Direction};
-use super::cache::sha256_bytes;
 use super::editreach::{self, python_names::BUILTIN_METHODS, EditReading, Module};
 use super::facts::{node_of, Facts};
 use super::index::covered;
@@ -119,7 +118,7 @@ fn absorbed(answer: &Answer) -> bool {
 pub fn index_digest<'a>(pairs: impl Iterator<Item = (&'a String, &'a String)>) -> String {
     let mut sorted: Vec<(&String, &String)> = pairs.collect();
     sorted.sort();
-    sha256_bytes(sorted.iter().map(|(file, sha)| format!("{file}\t{sha}\n")).collect::<String>().as_bytes())
+    crate::sha256_hex(sorted.iter().map(|(file, sha)| format!("{file}\t{sha}\n")).collect::<String>().as_bytes())
 }
 
 /// A question to put, with the most its answer may be taken as.
@@ -339,7 +338,7 @@ impl ContextCloudInformationPoint {
             for (rel, sha) in files {
                 if !seen.contains_key(&rel) {
                     let real = String::from_utf8_lossy(&posix::realpath(Path::new(&self.project).join(&rel).to_string_lossy().as_bytes())).to_string();
-                    let digest = if real.starts_with(&format!("{}/", self.project.trim_end_matches('/'))) { std::fs::read(&real).map(|data| sha256_bytes(&data)).unwrap_or_default() } else { String::new() };
+                    let digest = if real.starts_with(&format!("{}/", self.project.trim_end_matches('/'))) { std::fs::read(&real).map(|data| crate::sha256_hex(&data)).unwrap_or_default() } else { String::new() };
                     seen.insert(rel.clone(), digest);
                 }
                 if seen[&rel] != sha {

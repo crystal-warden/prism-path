@@ -41,7 +41,7 @@ use super::zones::{Terms, ZoneContext};
 use crate::core_image::{core_render, Decision as CoreDecision, DecisionKind, Policy, Verdict};
 use crate::governor::{Decision, ExtrasOf, Governor, GovernorPolicy, PolicyFailure, Proposal, ReceiptJournal, StateRead};
 use crate::run_extras::Extras;
-use crate::run_seal::CoreImage;
+use crate::run_seal::{CoreImage, SealedRelease};
 use crate::run_store::{run_dir_name, Run, RunStore};
 
 /// The events whose hook only reports what already happened.
@@ -90,6 +90,10 @@ pub struct Options {
     /// would have been rewritten, since nothing could run it.
     #[cfg(target_os = "linux")]
     pub runner: Option<super::rewrite::Runner>,
+    /// Why the environment's runner was refused, when it was (`Runner::from_environment`). The command is then refused
+    /// with this reason in place of the one for a hook with no runner.
+    #[cfg(target_os = "linux")]
+    pub runner_refusal: Option<String>,
 }
 
 impl Options {
@@ -109,6 +113,8 @@ impl Options {
             now: None,
             #[cfg(target_os = "linux")]
             runner: None,
+            #[cfg(target_os = "linux")]
+            runner_refusal: None,
         }
     }
 }
@@ -211,6 +217,13 @@ impl CoreImage for AgentImage {
     fn decide(&self, image: &[u8], reading: &[u8]) -> Result<Value, String> {
         let policy = Policy::new(image, super::home::domain_of(image)).map_err(|failure| failure.to_string())?;
         Ok(verdict_value(&policy.verdict(reading)))
+    }
+
+    fn sealed_release(&self, home: &Path, image: &[u8]) -> Option<SealedRelease> {
+        match super::follower::sealed_policy_core(home, image) {
+            Some(sealed) => Some(SealedRelease { sealed, install: false }),
+            None => super::follower::sealed_floor(home, image).map(|sealed| SealedRelease { sealed, install: true }),
+        }
     }
 }
 
@@ -352,7 +365,7 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
                     *refused_for_sandbox.borrow_mut() = Some(floor::SANDBOX_REASON.to_string());
                     return Err("sandbox".to_string());
                 }
-                match super::rewrite::prepare(data, home, &policy, &evaluation, options.runner.as_ref()) {
+                match super::rewrite::prepare(data, home, &policy, &evaluation, options.runner.as_ref().ok_or(options.runner_refusal.as_deref().unwrap_or(super::rewrite::NO_RUNNER))) {
                     Ok(prepared) => *sandboxed.borrow_mut() = Some((prepared, evaluation.workspace.clone())),
                     Err(reason) => {
                         *refused_for_sandbox.borrow_mut() = Some(reason);
@@ -376,6 +389,8 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
         if let Some((prepared, _)) = sandboxed.borrow().as_ref() {
             extras.sandbox_profile = Some(prepared.profile_sha256.clone());
             extras.sandbox_backend = Some(super::rewrite::BACKEND.to_string());
+            // the runner computes this digest again from the command it runs and reports it (the second observer)
+            extras.sandbox_command_sha256 = data.get("tool_input").and_then(|input| input.get("command")).and_then(Value::as_str).map(|command| crate::sha256_hex(command.as_bytes()));
             extras.zone_hold = prepared.hold.record();
         }
         Ok(Proposal { reading: evaluation.raw, decision: governor_decision(&evaluation.decision), extras: ExtrasOf::Fixed(Box::new(extras)) })

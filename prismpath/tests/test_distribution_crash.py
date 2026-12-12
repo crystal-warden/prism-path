@@ -36,7 +36,7 @@ def _fault(pep, step, monkeypatch):
     elif step == "runtime":
         monkeypatch.setattr(pep.adapter, "activate", die)
     elif step == "cleanup":
-        monkeypatch.setattr(pep, "_cleanup", die)
+        monkeypatch.setattr(pep.committing, "_cleanup", die)
     else:                                                            # inside PolicyHost.install_verified
         host = pep.adapter.host
         if step == "host_intent":

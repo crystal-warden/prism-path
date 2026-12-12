@@ -97,15 +97,34 @@ def built_layout() -> str:
     return gen_image.layout_signature(gen_image.field_defs(canon2.loads(gen_image.CORE.read_bytes().rstrip(b"\n"))))
 
 
+def built_floor_layout(monitor_stale: int = 0) -> bytes:
+    """AF10: the layout document of the app built with a monitor staleness bound of `monitor_stale` seconds, the
+    `prismpath.dist-layout/1` bytes the C app writes (`PP_Kernel_LayoutDocument`) and whose SHA-256 is the `layout` of
+    its action floor and the domain of its anchor."""
+    from integrations.cfs.ground import provision
+    return table.layout_document(provision.app_layout(monitor_stale))
+
+
 class CfsAdapter(Adapter):
     """A model of the cFS app. `activate` holds the committed table, `deactivate` drops it, and `decide(reading)`
-    is the verdict of the table's core image on one reading. `layout` is the layout the app is built for."""
+    is the verdict of the table's core image on one reading. `layout` is the layout the app is built for.
+
+    `floor_layout` is the layout document of AF10 the app takes an action floor under. It is left out by default, the
+    app built with no layout, which takes a ceiling and no action floor. `with_floor_layout` is the app built with its
+    layout, which holds both before it takes any release (IS3), as the C app does."""
     kind = "cfs"
+    reset_runs_fallback = True                         # C15: the reset runs the fallback policy as well as the floor
 
     def __init__(self):
         self.table: Optional[bytes] = None
         self._policy = None
         self.layout = built_layout()
+
+    @classmethod
+    def with_floor_layout(cls, monitor_stale: int = 0) -> "CfsAdapter":
+        adapter = cls()
+        adapter.floor_layout = built_floor_layout(monitor_stale)
+        return adapter
 
     def activate(self, release) -> None:
         from prismpath.agent.policy import Policy

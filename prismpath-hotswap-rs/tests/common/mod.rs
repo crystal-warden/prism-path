@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use base64::Engine;
-use prismpath_hotswap_rs::host::{iso_from_epoch, Clock};
+use prismpath_hotswap_rs::host_audit::{iso_from_epoch, Clock};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

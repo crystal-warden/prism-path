@@ -184,6 +184,54 @@ fn python_verifies_a_floor_log_that_escalated_and_kept_an_open_escalation() {
     python_verifies("floor-escalates");
 }
 
+/// case_337: the floor's receipts are chained and sealed by the Rust hook, and each change to them is found. The home
+/// answers from its floor, the session ends and seals the head, and Python's own check agrees (the tests above). Here the
+/// log is read back by the Rust verifier: whole, then with a line edited, the file cut, a line removed and the file removed.
+#[test]
+fn case_337_the_floor_receipts_are_chained_and_sealed_and_each_change_is_found() {
+    use prismpath_hotswap_rs::floor_log::FloorLog;
+    let corpus = corpus();
+    let mut arena = Arena::new(&corpus);
+    let (_run, disagreements) = run_in(&mut arena, &corpus, Some("floor-allows-reads"));
+    assert!(disagreements.is_empty(), "{disagreements:?}");
+    let agent_dir = arena.agent_dir("floor-allows-reads");
+    let path = agent_dir.join("dist/install/floor-receipts.jsonl");
+    let node = std::fs::read(agent_dir.join("instance.pub")).unwrap();
+    let verdict = || FloorLog::new(&path).verify(Some(&node)).unwrap();
+    let good = std::fs::read(&path).unwrap();
+    let whole = verdict();
+    assert!(whole.problems.is_empty() && whole.receipts >= 3, "{:?}", whole.problems);
+    assert_eq!(whole.sealed, Some(whole.receipts as i64), "the session's end sealed every receipt");
+    let lines: Vec<&[u8]> = good.split_inclusive(|byte| *byte == b'\n').collect();
+    let edited = [String::from_utf8(lines[0].to_vec()).unwrap().replacen("\"allow\"", "\"refuse\"", 1).into_bytes(), lines[1..].concat()].concat();
+    for (what, changed) in [("an edited line", Some(edited)), ("a cut file", Some(good[..20].to_vec())), ("a removed line", Some([lines[0], lines[2]].concat())), ("a removed file", None)] {
+        match changed {
+            Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        assert!(!verdict().problems.is_empty(), "{what} was not found");
+        std::fs::write(&path, &good).unwrap();
+    }
+    assert!(verdict().problems.is_empty());
+}
+
+/// case_338: a floor whose rate counts are lost or damaged starts spent. Python's bytes for the two homes (the rate is
+/// spent, then both copies are removed, or damaged) are the Rust hook's, and the floor's receipts name the rate.
+#[test]
+fn case_338_lost_or_damaged_rate_counts_escalate_and_are_never_allowed() {
+    let corpus = corpus();
+    for name in ["rate-counts-lost", "rate-counts-damaged"] {
+        let mut arena = Arena::new(&corpus);
+        let (run, disagreements) = run_in(&mut arena, &corpus, Some(name));
+        assert!(run > 0 && disagreements.is_empty(), "{name}: {disagreements:?}");
+        let receipts = std::fs::read_to_string(arena.agent_dir(name).join("dist/install/floor-receipts.jsonl")).unwrap();
+        assert!(receipts.contains("dist:floor-rate"), "{name}: the floor did not name the rate");
+        let home = corpus["follower_homes"].as_array().unwrap().iter().find(|home| home["name"] == name).unwrap();
+        let last_asks = home["results"].as_array().unwrap().iter().rev().skip(1).take(2).all(|step| step["stdout"].as_str().unwrap().contains("\"ask\""));
+        assert!(last_asks, "{name}: a call after the counts were lost was not escalated");
+    }
+}
+
 /// The hook on Linux with the per call sandbox supported and a runner named, which is how a shell command is rewritten.
 #[cfg(target_os = "linux")]
 fn shell_command_in(name: &str, step: usize) -> String {

@@ -18,8 +18,9 @@
 //! load_distributed      the policy that decides, with the release it came from
 //! ```
 //!
-//! A release or a ceiling that holds `agent.zones` is not read here, since the zone file is not an artifact kind of
-//! this crate yet: the home is refused with a sentence that says so, which is a deny and never an allow.
+//! A release that holds `agent.zones` is not read here, since the zone file is not an artifact kind of this crate yet:
+//! the home is refused with a sentence that says so, which is a deny and never an allow. An install set that holds one
+//! does not read either, so the install record that names it is lost and every floor allows nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -28,26 +29,19 @@ use prismpath_rs::canon2;
 use serde_json::{json, Map, Value};
 
 use super::home::{error, is_distributed, policy_of_classifier_fields, AgentError, Checked, KEY_ROLES};
-use super::install_read::{HeldSet, Installed, CEILING_KIND, FALLBACK_KIND, FLOOR_KIND};
 use super::manifest::Terms;
 use super::tables::AGENT_DOMAIN_JSON;
 use crate::core_image::Policy;
 use crate::dist::envelope::{self as env, Entry};
+use crate::dist::install::{self, AsName, InstallSet, Installed, SetKind};
 use crate::dist::pep::{HeldDoc, Release, ReleaseDoc};
 use crate::dist::trust::{read_anchor, TrustStore};
-use crate::dist::{Hex64, Refused, Stream, AUTHORITY, BAD_FORMAT};
+use crate::dist::{
+    ActiveFormat, ArtifactKind, CounterFormat, FloorFormat, Hex64, Refused, SettingFormat, Stream, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, MAX_SEQ,
+    POLICY_LAPSED, REVOKED, UNKNOWN_KEY,
+};
 use crate::keys::FileKey;
 
-const POLICY_LAPSED: &str = "dist:policy-lapsed";
-const UNKNOWN_KEY: &str = "dist:unknown-key";
-const FLOOR_LOST: &str = "dist:floor-lost";
-const REVOKED: &str = "dist:revoked";
-const EXPIRED: &str = "dist:expired";
-const COUNTER_FORMAT: &str = "prismpath.dist-counter/1";
-const FLOOR_FORMAT: &str = "prismpath.dist-floor/1";
-const SETTING_FORMAT: &str = "prismpath.dist-setting/1";
-const ACTIVE_FORMAT: &str = "prismpath.dist-active/1";
-const MAX_SEQ: i64 = canon2::EXACT_LIMIT;
 
 /// `<home>/dist`, the PEP's store.
 pub fn dist_dir(home: &Path) -> PathBuf {
@@ -72,45 +66,33 @@ fn domain_sha256() -> Hex64 {
     Hex64::of(&bytes)
 }
 
-/// SI3: the instance public key a home keeps beside its `dist/` (`instance.pub`, 32 raw bytes), so a reader in
-/// another process takes only this node's witness.
-fn home_node(home: &Path) -> Option<[u8; 32]> {
-    let raw = std::fs::read(home.join("instance.pub")).ok()?;
-    <[u8; 32]>::try_from(raw.as_slice()).ok()
-}
-
 /// `install.load_installed`: the install part over `<home>/dist` read as a start reads it (IS10) and held to the
 /// domain an agent PEP is built with (P4, CL4). Nothing is written.
 pub fn load_installed(home: &Path) -> Installed {
-    let mut installed = Installed::load(&dist_dir(home), home_node(home));
-    installed.hold_domain(&domain_sha256());
-    installed
+    install::load_installed(&text_of(&dist_dir(home)), &domain_sha256(), None)
 }
 
 /// IS3: the PEP holds a ceiling, or knows the one it held is lost. Until then a fallback set is refused, a fallback
 /// policy it holds does not decide and an action floor it holds allows nothing.
 fn ceiling_bound(installed: &Installed) -> bool {
-    installed.held_unchecked(CEILING_KIND).is_some() || installed.ceiling_lost || installed.record_lost
+    installed.held_unchecked(SetKind::Ceiling).is_some() || installed.ceiling_lost || installed.record_lost
 }
 
 /// `dist_kind.held_floor`: the action floor the home's PEP holds, read as a start reads it (IS10), or None when it
 /// holds none, its install record is lost or of another domain, or the PEP holds no ceiling and does not know one is
 /// lost (IS3). The install part comes beside it.
-pub fn held_floor(home: &Path) -> (Option<HeldSet>, Installed) {
+pub fn held_floor(home: &Path) -> (Option<InstallSet>, Installed) {
     let installed = load_installed(home);
     if installed.record.is_none() || installed.record_lost || !ceiling_bound(&installed) {
         return (None, installed);
     }
-    let floor = installed.held_unchecked(FLOOR_KIND).cloned();
+    let floor = installed.held_unchecked(SetKind::Floor).cloned();
     (floor, installed)
 }
 
-/// The names `agent.zones` protects in the ceiling, none when it holds no zone file. A ceiling that holds one is not
-/// read here, so the home is refused (see the module).
-pub fn ceiling_names(installed: &Installed) -> Result<Vec<String>, AgentError> {
-    if installed.held_unchecked(CEILING_KIND).is_some_and(|set| set.bodies.contains_key("agent.zones")) {
-        return Err(error("the home's ceiling holds agent.zones, which the Rust hook does not read; decide with the Python hook"));
-    }
+/// The names `agent.zones` protects in the ceiling. A ceiling that holds one does not read (see the module), so none
+/// are protected here.
+pub fn ceiling_names(_installed: &Installed) -> Result<Vec<String>, AgentError> {
     Ok(Vec::new())
 }
 
@@ -217,14 +199,14 @@ pub fn read_release_in_force(home: &Path, now: i64) -> Result<Release, Refused> 
     }
     let lost = || Refused::new(FLOOR_LOST, "the PEP's anchor, setting, counter or floor cannot be read");
     let anchored = std::fs::read(dist.join("anchor.json")).ok().and_then(|raw| read_anchor(&raw).ok()).ok_or_else(lost)?;
-    let counter = read_document(&dist, "counter.json", COUNTER_FORMAT).map_err(|_| lost())?;
-    let floor = read_document(&dist, "floor.json", FLOOR_FORMAT).map_err(|_| lost())?;
-    let setting = read_document(&dist, "setting.json", SETTING_FORMAT).map_err(|_| lost())?;
+    let counter = read_document(&dist, "counter.json", CounterFormat::TEXT).map_err(|_| lost())?;
+    let floor = read_document(&dist, "floor.json", FloorFormat::TEXT).map_err(|_| lost())?;
+    let setting = read_document(&dist, "setting.json", SettingFormat::TEXT).map_err(|_| lost())?;
     let counter_ok = in_range(counter.get("counter"), 0, MAX_SEQ);
     if !counter_ok || setting.get("expiry").is_none() || floor.get("stream").and_then(Value::as_str) != Some(anchored.stream.as_str()) || !in_range(floor.get("seq"), 0, MAX_SEQ) {
         return Err(lost());
     }
-    let active = read_document(&dist, "active.json", ACTIVE_FORMAT).ok().and_then(|doc| doc.get("release").cloned());
+    let active = read_document(&dist, "active.json", ActiveFormat::TEXT).ok().and_then(|doc| doc.get("release").cloned());
     let doc = active.filter(|value| !value.is_null()).and_then(|value| serde_json::from_value::<ReleaseDoc>(value).ok());
     let release = doc.and_then(|doc| read_release(&dist, &trust, &doc).ok());
     let Some(release) = release else { return Err(Refused::new(POLICY_LAPSED, "no release is active")) };
@@ -243,27 +225,25 @@ pub fn read_fallback(home: &Path) -> Option<Release> {
     if installed.record_lost || !ceiling_bound(&installed) {
         return None;
     }
-    let set = installed.held_unchecked(FALLBACK_KIND)?;
+    let set = installed.held_unchecked(SetKind::Fallback)?;
     let mut release = Release {
         stream: set.envelopes.values().next().map_or_else(String::new, |envelope| envelope.stream.clone()),
-        seq: set.seq,
-        policy_sha256: Hex64::try_from(set.policy_sha256.as_str()).ok()?,
-        release: Hex64::try_from(set.release.as_str()).ok()?,
-        replaces: crate::dist::MaybeHex64::try_from(set.replaces.clone()).ok()?,
-        widens: set.widens,
+        seq: set.seq(),
+        policy_sha256: set.doc.policy_sha256.clone(),
+        release: set.doc.release.clone(),
+        replaces: set.doc.replaces.clone(),
+        widens: set.doc.widens,
         held: BTreeMap::new(),
         envelopes: BTreeMap::new(),
         bodies: BTreeMap::new(),
         paths: BTreeMap::new(),
     };
-    for (name, (envelope_id, sealed, body)) in &set.statements {
-        let Some(artifact) = crate::dist::ArtifactKind::from_name(name) else { continue };
-        let held = HeldDoc { body: Hex64::try_from(body.as_str()).ok()?, envelope_id: Hex64::try_from(envelope_id.as_str()).ok()?, sealed: Hex64::try_from(sealed.as_str()).ok()? };
-        let first = format!("{}/blobs/{body}", installed.dir);
-        release.paths.insert(artifact, if Path::new(&first).exists() { first } else { format!("{}/blobs/{body}", installed.copy) });
-        release.held.insert(artifact, held);
-        release.envelopes.insert(artifact, set.envelopes[name].clone());
-        release.bodies.insert(artifact, set.bodies[name].clone());
+    for (name, held) in &set.doc.statements {
+        let AsName::Artifact(artifact) = name else { continue };
+        release.held.insert(*artifact, held.clone());
+        release.envelopes.insert(*artifact, set.envelopes[name].clone());
+        release.bodies.insert(*artifact, set.bodies[name].clone());
+        release.paths.insert(*artifact, installed.body_path(held));
     }
     Some(release)
 }
@@ -367,15 +347,16 @@ pub fn sealed_policy_core(home: &Path, image: &[u8]) -> Option<Vec<u8>> {
 /// else None (`run_store._sealed_floor`).
 pub fn sealed_floor(home: &Path, image: &[u8]) -> Option<Vec<u8>> {
     let installed = load_installed(home);
-    let floor = installed.held_unchecked(FLOOR_KIND)?;
-    let (_envelope_id, sealed_name, _body_name) = floor.statements.get("policy.core")?;
-    if floor.bodies.get("policy.core").map(Vec::as_slice) != Some(image) {
+    let floor = installed.held_unchecked(SetKind::Floor)?;
+    let core = AsName::Artifact(ArtifactKind::PolicyCore);
+    let sealed_name = &floor.doc.statements.get(&core)?.sealed;
+    if floor.bodies.get(&core).map(Vec::as_slice) != Some(image) {
         return None;
     }
     let dist = dist_dir(home);
     for directory in [dist.join("install").join("blobs"), dist.join("install-copy").join("blobs")] {
-        let Ok(sealed) = std::fs::read(directory.join(sealed_name)) else { continue };
-        if &crate::sha256_hex(&sealed) == sealed_name {
+        let Ok(sealed) = std::fs::read(directory.join(sealed_name.as_str())) else { continue };
+        if crate::sha256_hex(&sealed) == sealed_name.as_str() {
             return Some(sealed);
         }
     }

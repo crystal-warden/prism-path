@@ -14,11 +14,8 @@ are deliberately excluded so the corpus is platform-stable.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))   # repo root
 
 from prismpath.telemetry import spiral   # noqa: E402
 from prismpath.telemetry import wire      # noqa: E402
@@ -60,7 +57,10 @@ def _probes(graph, layout):
     return probes
 
 
-def main() -> int:
+OUT = Path(__file__).resolve().parent / "conformance" / "spiral.json"
+
+
+def render() -> str:
     graph = parse(FLOW)
     layout = spiral.SpiralLayout(graph, NODE)
     corpus = {
@@ -77,9 +77,12 @@ def main() -> int:
                   for spiral_index in range(layout.size)],
         "probes": _probes(graph, layout),
     }
-    out = Path(__file__).resolve().parent / "conformance" / "spiral.json"
-    out.write_text(json.dumps(corpus, indent=1) + "\n")
-    print(f"wrote {out}  ({layout.size} cells, {len(layout.routes)} bands, {len(corpus['probes'])} probes)")
+    return json.dumps(corpus, indent=1) + "\n"
+
+
+def main() -> int:
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

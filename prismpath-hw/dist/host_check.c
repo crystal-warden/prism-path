@@ -10,12 +10,14 @@
  *   key <key id hex> <public hex> <role 0 authority | 1 another | 2 controller>
  *   retired | revoked_key | revoked_envelope | revoked_policy <hex>
  *   raised <stream> <seq>
+ *   threshold <n>   the authority threshold of the store (S4), 1 when absent
  *   trust <readable 0|1> <trust_seq> <trust_id hex or -> <time_floor>
  *   pep <kind> <stream> <floor seq> <body bound> <has clock 0|1>
  *   floor_id <hex>
  *   staged <stream> <seq> <policy hex> <release hex> <replaces hex or -> <widens 0|1>
  *   ikey <public hex>   an install key of the PEP's install record, and then
  *   install <threshold> the PEP holds that record (section 21)
+ *   counting_twice   prints the cause pp_counting gives when the first entry of `sealed` is offered twice (S4)
  *   now <seconds>
  *   sealed <hex or ->
  *   body <hex or ->
@@ -50,6 +52,8 @@
  *             and whether a change statement is, as "isets <s><c> <s><c> <s><c>"
  *   written   the bytes the durable writes took since the last "written": total, writes, the largest
  *   sizes     sizeof the durable state, a release and the machine
+ *   trustpart the trust part as packed now: "trustpart <length> <hex>"
+ *   unpack_trust <hex>  whether the bytes read as a trust part: "unpacked <0 reads or -1 not> <threshold>"
  *   done
  *
  * and prints one line per step: "records" and the hex of each state record the step made, oldest first,
@@ -220,6 +224,7 @@ static void print_decision(const pp_decision *d) {
 
 /* One machine script, read from stdin up to its "done". Beyond the steps above:
  *
+ *   threshold <n>                       the authority threshold of the next anchor (S4)
  *   akey <key id hex> <public hex>      a key of the next anchor (anchor_clear empties it, the install part and the
  *   anchor_clear                        statements brought)
  *   ckey <key id hex> <public hex>      the controller key of the next anchor (K6), and
@@ -318,6 +323,9 @@ static int machine(const char *args, pp_trust *anchor) {
             continue;
         } else if (strcmp(word, "fresh") == 0) {
             anchor->fresh = strtoll(rest, NULL, 10);
+            continue;
+        } else if (strcmp(word, "threshold") == 0) { /* S4: the authority threshold of the next anchor */
+            anchor->threshold = strtoll(rest, NULL, 10);
             continue;
         } else if (strcmp(word, "anchor_clear") == 0) {
             memset(anchor, 0, sizeof *anchor);
@@ -605,6 +613,19 @@ static int machine(const char *args, pp_trust *anchor) {
         } else if (strcmp(word, "sizes") == 0) {
             printf("sizes %zu %zu %zu %zu %zu\n", sizeof(pp_durable), sizeof(pp_release), sizeof(pp_pep_machine),
                    pp_durable_pack(&pep.d, PP_PART_INSTALL, parts[0][1], sizeof parts[0][1]), sizeof(pp_statement));
+        } else if (strcmp(word, "trustpart") == 0) { /* the trust part as the PEP packs it now, in hex */
+            static uint8_t packed[PP_PART_PACKED_MAX];
+            size_t n = pp_durable_pack(&pep.d, PP_PART_TRUST, packed, sizeof packed);
+            printf("trustpart %zu ", n);
+            for (size_t k = 0; k < n; k++) printf("%02x", packed[k]);
+            printf("\n");
+        } else if (strcmp(word, "unpack_trust") == 0) { /* whether these bytes read as a trust part, and the threshold */
+            static pp_durable scratch;
+            static uint8_t bytes[PP_PART_PACKED_MAX];
+            memset(&scratch, 0, sizeof scratch);
+            size_t n = unhex(rest, bytes, sizeof bytes);
+            int read = pp_durable_unpack(&scratch, PP_PART_TRUST, bytes, n);
+            printf("unpacked %d %lld\n", read, scratch.trust.threshold);
         } else if (strcmp(word, "setting") == 0) {
             config.expiry_hold = atoi(rest); /* the next restart asks for this expiry response */
         } else {
@@ -721,6 +742,8 @@ int main(void) {
         } else if (strcmp(word, "raised") == 0 && trust.n_floors < PP_MAX_FLOORS) {
             pp_raised_floor *floor = &trust.floors[trust.n_floors++];
             if (sscanf(rest, "%64s %lld", floor->stream, &floor->seq) != 2) return 2;
+        } else if (strcmp(word, "threshold") == 0) {
+            trust.threshold = strtoll(rest, NULL, 10);
         } else if (strcmp(word, "trust") == 0) {
             if (sscanf(rest, "%d %lld %255s %lld", &trust.readable, &trust.trust_seq, a, &trust.time_floor) != 4) return 2;
             trust.has_trust_id = strcmp(a, "-") != 0;
@@ -765,6 +788,15 @@ int main(void) {
             int r = machine(rest, &trust);
             if (r) return r;
             memset(&trust, 0, sizeof trust);
+        } else if (strcmp(word, "counting_twice") == 0) { /* S4: the sealed container's first entry offered twice */
+            static uint8_t message[PP_MAX_ENVELOPE + 64];
+            const uint8_t *envelope;
+            size_t envelope_len, n_entries;
+            pp_entry entries[PP_MAX_ENTRIES];
+            if (pp_unseal(sealed, sealed_len, &envelope, &envelope_len, entries, &n_entries) != 0) return 2;
+            entries[1] = entries[0];
+            printf("counting_twice %u\n", pp_counting(&trust, entries, 2, message,
+                                                      pp_signed_message(envelope, envelope_len, message)));
         } else if (strcmp(word, "end") == 0) {
             pp_verify(sealed, sealed_len, body, body_len, &trust, &pep, now, &verdict);
             char floor_text[32] = "-", id[65] = "-";

@@ -62,7 +62,7 @@ pub fn link_out_of(top: &str, workspace: &str) -> SearchWalk {
         let Ok(listed) = listing.collect::<Result<Vec<_>, _>>() else { continue };
         for entry in listed {
             examined += 1;
-            if examined > SEARCH_WALK_LIMIT || (examined % CLOCK_EVERY == 0 && started.elapsed() > SEARCH_WALK_BUDGET) {
+            if examined > SEARCH_WALK_LIMIT || (examined.is_multiple_of(CLOCK_EVERY) && started.elapsed() > SEARCH_WALK_BUDGET) {
                 return SearchWalk { link: None, finished: false };
             }
             let name = entry.file_name().into_vec();

@@ -335,16 +335,19 @@ def test_the_text_output_puts_the_fix_under_each_problem(setup):
 # ------------------------------------------------------------------------------ the pinned witness
 @pytest.fixture()
 def witnessed(setup):
-    """The setup's home pinning and naming a witness served on loopback for its instance key."""
+    """The setup's home pinning and naming a witness served on loopback for its instance key, and keeping its generation."""
     import threading
     from prismpath.ledgers import witness_service
-    made = witness_service.init(setup["home"] / "witness-home", [(setup["agent"] / "instance.pub").read_bytes()])
+    made = witness_service.init(setup["home"] / "witness-home", [(setup["agent"] / "instance.pub").read_bytes()], None,
+                                [(setup["agent"] / "authority.pub").read_bytes()])
     witness_home = Path(made["home"])
     server = witness_service.serve(witness_home, ("127.0.0.1", 0))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     (setup["agent"] / witness_service.PIN).write_bytes((witness_home / witness_service.PUB).read_bytes())
     (setup["agent"] / witness_service.URL).write_text(f"http://127.0.0.1:{server.server_address[1]}\n")
+    done = _cli(setup["home"], "agent", "init", "--project", str(setup["project"]), "--yes")     # the home reports itself
+    assert done.returncode == 0, done.stderr
     yield setup
     server.shutdown()
     server.server_close()

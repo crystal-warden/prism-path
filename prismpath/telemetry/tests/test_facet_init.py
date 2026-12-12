@@ -85,9 +85,9 @@ def test_end_to_end_draft_parses_and_preflight_is_ready(tmp_path):
     toml, sample = _setup(tmp_path, _TOML, [{"level": level, "msg": "m"} for level in (1, 5, 9)])
     out = tmp_path / "draft.flow.md"
     result = subprocess.run(
-        [sys.executable, str(_ADAPTER / "facet_init.py"), str(sample),
+        [sys.executable, "-m", "prismpath.telemetry.facet_init", str(sample),
          "--vector-toml", str(toml), "--out", str(out)],
-        capture_output=True, text=True)
+        capture_output=True, text=True, cwd=_ADAPTER.parents[1])
     assert result.returncode == 0, result.stdout + result.stderr
     graph = parse_file(str(out))                          # the draft is a valid flow
     assert [target for target, _c in graph.nodes["gate"].edges] == ["sev", "gate_dropped"]
@@ -100,8 +100,8 @@ def test_skeleton_mode_never_invents_conditions(tmp_path):
     _toml, sample = _setup(tmp_path, "", [{"level": 5, "tag": "a"}])
     out = tmp_path / "skel.flow.md"
     result = subprocess.run(
-        [sys.executable, str(_ADAPTER / "facet_init.py"), str(sample), "--out", str(out)],
-        capture_output=True, text=True)
+        [sys.executable, "-m", "prismpath.telemetry.facet_init", str(sample), "--out", str(out)],
+        capture_output=True, text=True, cwd=_ADAPTER.parents[1])
     assert result.returncode == 0, result.stdout + result.stderr
     text = out.read_text()
     assert "when" not in text                         # annotations only, zero learned conditions
@@ -113,6 +113,6 @@ def test_empty_sample_fails_loud(tmp_path):
     sample = tmp_path / "empty.ndjson"
     sample.write_text("")
     result = subprocess.run(
-        [sys.executable, str(_ADAPTER / "facet_init.py"), str(sample)],
-        capture_output=True, text=True)
+        [sys.executable, "-m", "prismpath.telemetry.facet_init", str(sample)],
+        capture_output=True, text=True, cwd=_ADAPTER.parents[1])
     assert result.returncode == 1 and "no events" in result.stdout

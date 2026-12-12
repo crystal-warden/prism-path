@@ -822,7 +822,8 @@ def generate() -> Dict[str, Any]:
                     case["results"] = {}
                     for starter in STARTER_ORDER:
                         with zone_homes.installed(arena, starter, case.get("zone_home")):
-                            case["results"][starter] = record_result(arena, starter, case["stdin"], case["environment"])
+                            case["results"][starter] = zone_homes.stub_failure_settled(
+                                record_result(arena, starter, case["stdin"], case["environment"]))
             sequences = []
             for definition in sequence_definitions():
                 runs = {}
@@ -830,8 +831,8 @@ def generate() -> Dict[str, Any]:
                     steps, seen_journal, seen_outcomes = [], 0, 0
                     for step in definition["steps"]:
                         with fixed_zone_answer(step.get("zone")), zone_homes.installed(arena, starter, step.get("zone_home")):
-                            result = record_result(arena, starter, step, step.get("environment", {}),
-                                                   (seen_journal, seen_outcomes))
+                            result = zone_homes.stub_failure_settled(record_result(arena, starter, step, step.get("environment", {}),
+                                                                                   (seen_journal, seen_outcomes)))
                         full = journal_of(arena.homes[starter] / ".config" / "prismpath" / "agent", definition["name"])
                         seen_journal, seen_outcomes = len(full[0]), len(full[1])
                         steps.append(result)

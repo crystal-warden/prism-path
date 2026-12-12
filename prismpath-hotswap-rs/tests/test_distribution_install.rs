@@ -13,8 +13,10 @@ mod dist;
 #[path = "common/install.rs"]
 mod installs;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use installs::*;
+use prismpath_hotswap_rs::host_io;
 use prismpath_hotswap_rs::dist::envelope as env;
 use prismpath_hotswap_rs::dist::floor;
 use prismpath_hotswap_rs::dist::install::{self, AsName, SetKind};
@@ -857,8 +859,9 @@ fn case_226_one_medium_lost_takes_both_copies_of_the_install_record() {
 }
 
 /// A start of `point`'s PEP built with the qualification `qualification`, so with the domain its fields give (P4).
-fn open_built_with(enforcement_point: &Installer, qualification: serde_json::Value) -> prismpath_hotswap_rs::dist::pep::Pep<prismpath_hotswap_rs::dist::pep::HostAdapter> {
-    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+fn open_built_with(enforcement_point: &Installer, qualification: serde_json::Value) -> prismpath_hotswap_rs::dist::pep::Pep<prismpath_hotswap_rs::host_adapter::HostAdapter> {
+    use prismpath_hotswap_rs::host_adapter::HostAdapter;
+    use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
     let dir = enforcement_point.state_dir();
     let host = prismpath_hotswap_rs::host::PolicyHost::new(dir.to_str().unwrap(), Vec::new(), qualification, Vec::new()).unwrap();
     let adapter = if enforcement_point.layout { HostAdapter::with_layout(host, layout()) } else { HostAdapter::new(host) };
@@ -1040,7 +1043,7 @@ fn case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_do
     let domain = install::domain_sha256(Some(&other));
     enforcement_point.pep = open_built_with(&enforcement_point, other.clone());
     // SI6: provisioning restores directory modes before writing, so fail the second record copy write directly
-    install::fault::fail_write("install-copy/record.json", 1);
+    host_io::fault::fail_write("install-copy/record.json", 1);
     let cut = provision(&mut enforcement_point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 2, domain))), &[]);
     assert!(cut.is_err(), "the second record copy could not be written");
     enforcement_point.pep = open_built_with(&enforcement_point, other);
@@ -1148,21 +1151,22 @@ fn case_353_a_cut_at_any_write_of_the_start_in_another_domain_leaves_the_old_rec
     // the start in another domain, with a write failed or cut as armed, then the start back in the record's domain:
     // whether the first start went through, and (ceiling held, fallback policy held, ceiling lost) after the second
     fn run(tag: &str, cut: bool, nth: usize) -> (bool, bool, (bool, bool, bool)) {
-        use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+        use prismpath_hotswap_rs::host_adapter::HostAdapter;
+        use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
         let mut enforcement_point = held_for_353(tag);
         if cut {
-            install::fault::cut(nth);
+            host_io::fault::cut(nth);
         } else {
-            install::fault::fail_write("", nth);
+            host_io::fault::fail_write("", nth);
         }
         let dir = enforcement_point.state_dir();
         let host = prismpath_hotswap_rs::host::PolicyHost::new(dir.to_str().unwrap(), Vec::new(), other_qualification(1),
                                                                  Vec::new()).unwrap();
         let started = Pep::with_install_copy(dir.to_str().unwrap(), HostAdapter::new(host), enforcement_point.key.clone(),
                                              clock_of(&enforcement_point.now), REFUSE, true, None).is_ok();
-        let armed = install::fault::pending(); // a failure armed whose write never came
-        install::fault::fail_write("\0never-match", usize::MAX);
-        install::fault::restore();
+        let armed = host_io::fault::pending(); // a failure armed whose write never came
+        host_io::fault::fail_write("\0never-match", usize::MAX);
+        host_io::fault::restore();
         enforcement_point.reopen();
         let after = (enforcement_point.held(CEILING).is_some(), enforcement_point.held(FALLBACK).is_some(), enforcement_point.pep.installed.ceiling_lost);
         (started, armed, after)
@@ -1192,21 +1196,22 @@ fn case_353_a_cut_at_any_write_of_the_start_in_another_domain_leaves_the_old_rec
 /// The start of `point`'s PEP built with another domain, with a write failed or cut as armed before it: whether it
 /// started, and whether an armed failure never came.
 fn start_in_another_domain(enforcement_point: &Installer, cut: Option<usize>, fail: Option<(&str, usize)>) -> (bool, bool) {
-    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    use prismpath_hotswap_rs::host_adapter::HostAdapter;
+    use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
     if let Some(nth) = cut {
-        install::fault::cut(nth);
+        host_io::fault::cut(nth);
     }
     if let Some((suffix, nth)) = fail {
-        install::fault::fail_write(suffix, nth);
+        host_io::fault::fail_write(suffix, nth);
     }
     let dir = enforcement_point.state_dir();
     let host = prismpath_hotswap_rs::host::PolicyHost::new(dir.to_str().unwrap(), Vec::new(), other_qualification(1),
                                                              Vec::new()).unwrap();
     let started = Pep::with_install_copy(dir.to_str().unwrap(), HostAdapter::new(host), enforcement_point.key.clone(),
                                          clock_of(&enforcement_point.now), REFUSE, true, None).is_ok();
-    let armed = install::fault::pending();
-    install::fault::fail_write("\0never-match", usize::MAX);
-    install::fault::restore();
+    let armed = host_io::fault::pending();
+    host_io::fault::fail_write("\0never-match", usize::MAX);
+    host_io::fault::restore();
     (started, armed)
 }
 
@@ -1263,10 +1268,10 @@ fn case_353_starts_in_another_domain_that_fail_again_and_again_never_lose_the_re
 fn case_353_a_start_in_another_domain_makes_no_event_for_a_set_never_in_force() {
     for other in [false, true] {
         let mut enforcement_point = held_for_353(&format!("353_owed_{other}"));
-        install::fault::fail_write("install/record.json", 1);
+        host_io::fault::fail_write("install/record.json", 1);
         let (sealed, body) = &fallback_set(&image(5), &seq(2))[0];
         assert!(enforcement_point.pep.stage(sealed, body).is_err());
-        install::fault::fail_write("\0never-match", usize::MAX);
+        host_io::fault::fail_write("\0never-match", usize::MAX);
         enforcement_point.pep = if other { open_built_with(&enforcement_point, other_qualification(1)) } else { enforcement_point.open().unwrap() };
         let events: Vec<_> = enforcement_point.pep.drain().iter().map(|one| enforcement_point.read(one).event).collect();
         assert!(!events.iter().any(|event| event.starts_with("install-")), "{other}: {events:?}");
@@ -1507,7 +1512,7 @@ fn case_322_a_ceiling_that_heals_a_lost_one_is_not_lost_when_its_staged_write_fa
     assert!(enforcement_point.pep.installed.ceiling_lost);
     let healing = ceiling_set(&tables, &SetArgs { widens: true, ..seq(2) });
     // the first write of install/staged.json stages the statement, the second drops it once its record is written
-    install::fault::fail_write("install/staged.json", 2);
+    host_io::fault::fail_write("install/staged.json", 2);
     let failed = healing.iter().map(|(sealed, body)| enforcement_point.pep.stage(sealed, body)).any(|answer| answer.is_err());
     assert!(failed && enforcement_point.held(CEILING).is_some());
     assert!(!enforcement_point.pep.installed.ceiling_lost);
@@ -1931,7 +1936,7 @@ fn case_193_a_floor_allow_records_what_the_release_would_have_done() {
     assert_eq!((allows.would.clone(), allows.overrides), (Some(("allow", None, h(&image(2)))), false));
     enforcement_point.commit(&image(5), &at(2));
     let refuses = ask(&mut enforcement_point);
-    assert_eq!((refuses.would.clone(), refuses.overrides), (Some(("refuse", Some("route:no-matching-edge"), h(&image(5)))), true));
+    assert_eq!((refuses.would.clone(), refuses.overrides), (Some(("refuse", Some("route:no-matching-edge".to_string()), h(&image(5)))), true));
     let signed = enforcement_point.pep.record("beat", None).unwrap();
     let record = enforcement_point.read(&signed);
     let entry = Installer::entry(&record);
@@ -2627,13 +2632,13 @@ fn case_345_a_cut_at_any_write_of_a_pair_leaves_both_old_sets_or_both_new_ones()
         let (ceiling, floor_set) = pair_at(&floor_body, &[&floor_body], 2);
         let new = (Some(set_id_of(&ceiling)), Some(set_id_of(&floor_set)));
         enforcement_point.send(&ceiling);
-        install::fault::fail_write("", nth);
+        host_io::fault::fail_write("", nth);
         let mut cut = false;
         for (sealed, body) in &floor_set {
             cut |= enforcement_point.pep.stage(sealed, body).is_err();
         }
-        let through = install::fault::pending(); // the armed write never came, so the apply had fewer writes
-        install::fault::fail_write("\0never-match", usize::MAX);
+        let through = host_io::fault::pending(); // the armed write never came, so the apply had fewer writes
+        host_io::fault::fail_write("\0never-match", usize::MAX);
         enforcement_point.reopen();
         let after = bounds_held(&enforcement_point);
         assert!(after == old || after == new, "cut at write {nth}: {after:?}");
@@ -2812,7 +2817,8 @@ fn floor_unable_save_failed_stays_fail_closed() {
         },
     ));
     enforcement_point.pep.drain();
-    // Place a directory where rates.json lives so saving the rate count fails.
+    // Place a directory where rates.json lives so saving the rate count fails. Applying the floor wrote the first book.
+    std::fs::remove_file(enforcement_point.dist().join("install/rates.json")).unwrap();
     std::fs::create_dir_all(enforcement_point.dist().join("install/rates.json")).unwrap();
     let decision = enforcement_point.pep.decide_request(Some(&request([3, 4, 1, 0])), || "release").unwrap();
     assert_eq!(decision.decision, None);

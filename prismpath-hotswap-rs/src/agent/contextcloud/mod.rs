@@ -204,7 +204,7 @@ impl ContextCloudInformationPoint {
         let index = pure(document.get("index").and_then(Value::as_str).unwrap_or(""));
         let real_executable = String::from_utf8_lossy(&posix::realpath(settings.executable.as_bytes())).to_string();
         let contract = document.get("contracts").filter(|value| value.as_object().is_some_and(|object| !object.is_empty())).cloned();
-        let zones_sha = cache::sha256_hex(&python_text::dumps_sorted(document));
+        let zones_sha = crate::sha256_hex(python_text::dumps_sorted(document).as_bytes());
         let config = DiskConfig::new(settings.workspace.as_bytes(), &[], None, &[]);
         let requirement_why = requirement_problem(&settings.required_certainty, settings.engine_agreement);
         let confined = !settings.host_write && settings.unconfined == Some(false);
@@ -289,6 +289,7 @@ impl ContextCloudInformationPoint {
             return answers;
         }
         let asked: Vec<(String, Direction)> = pending.iter().cloned().collect();
+        let budget = if Path::new(&self.real_executable).is_file() { budget } else { Duration::from_secs(30) }; // a missing program fails at once, never late
         let (received, timed_out) = self.ask_side_by_side(pending, started + budget, self.contract_text.clone());
         answers.extend(received);
         if timed_out {
@@ -517,7 +518,7 @@ impl ContextCloudInformationPoint {
             self.because("not_indexed", None, None);
             return unknown();
         };
-        if indexed_sha != cache::sha256_bytes(content) {
+        if indexed_sha != crate::sha256_hex(content) {
             self.because("stale_file", None, None);
             return unknown();
         }

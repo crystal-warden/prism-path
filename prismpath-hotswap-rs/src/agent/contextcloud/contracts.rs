@@ -126,7 +126,7 @@ fn stored_states(checked: &Checked) -> Value {
 
 /// `disk_shas`: (path, sha256) of each file as the disk holds it now (an empty sha256 for a file that cannot be read).
 fn disk_shas(project: &str, files: impl Iterator<Item = String>) -> Vec<(String, String)> {
-    files.map(|rel| std::fs::read(std::path::Path::new(project).join(&rel)).map(|data| (rel.clone(), cache::sha256_bytes(&data))).unwrap_or((rel, String::new()))).collect()
+    files.map(|rel| std::fs::read(std::path::Path::new(project).join(&rel)).map(|data| (rel.clone(), crate::sha256_hex(&data))).unwrap_or((rel, String::new()))).collect()
 }
 
 impl ContextCloudInformationPoint {
@@ -164,7 +164,7 @@ impl ContextCloudInformationPoint {
         let signature = index::signature(&self.index);
         let known = self.contract_states.as_ref().is_some_and(|(held, _)| *held == signature);
         if !known {
-            let key = cache::sha256_hex(&[signature.as_str(), self.zones_sha.as_str(), "contracts"].join("|"));
+            let key = crate::sha256_hex(&[signature.as_str(), self.zones_sha.as_str(), "contracts"].join("|").into_bytes());
             let confined = self.confined();
             let names = self.contract_names();
             let mut found = if confined { cache::read_table(&self.settings.home).get(&key).and_then(|entry| cached_states(entry, &names)) } else { None };

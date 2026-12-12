@@ -24,9 +24,18 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new() -> Scratch {
-        let path = std::env::temp_dir().join(format!("pp-proxies-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::SeqCst)));
-        std::fs::create_dir_all(&path).unwrap();
-        Scratch(std::fs::canonicalize(path).unwrap())
+        // A fresh directory every time: the process id comes round again, and a directory an earlier run could not
+        // remove (a sandbox left part of it read only) must never be found and reused.
+        loop {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_nanos()).unwrap_or(0);
+            let name = format!("pp-proxies-{}-{}-{nanos}", std::process::id(), COUNTER.fetch_add(1, Ordering::SeqCst));
+            let path = std::env::temp_dir().join(name);
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Scratch(std::fs::canonicalize(path).unwrap()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("make a scratch directory: {error}"),
+            }
+        }
     }
     pub fn text(&self) -> String {
         self.0.to_string_lossy().into_owned()
@@ -35,7 +44,23 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        make_writable(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Give back the owner's write bit on every directory below `top`, so a tree a sandbox left read only can be removed.
+fn make_writable(top: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(metadata) = std::fs::symlink_metadata(top) else { return };
+    if !metadata.is_dir() {
+        return;
+    }
+    let _ = std::fs::set_permissions(top, std::fs::Permissions::from_mode(metadata.permissions().mode() | 0o700));
+    if let Ok(entries) = std::fs::read_dir(top) {
+        for entry in entries.flatten() {
+            make_writable(&entry.path());
+        }
     }
 }
 

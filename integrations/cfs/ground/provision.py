@@ -3,7 +3,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Provision a staged cFS build with the app's keys, its trust anchor and a boot release.
 
-    python -m integrations.cfs.ground.provision --exe-dir <cFS>/build-native_std/exe/cpu1 --keys KEYS
+    python -m integrations.cfs.ground.provision --exe-dir <cFS>/build-native_std/exe/cpu1 --keys KEYS [--threshold K]
 
 It makes (when absent) the test keys a core run and a distribution stream name, with the repository's own
 generators (`prismpath.ledgers.core_evidence.ensure_keys`, `root_statement.keygen`): the authority key, which says
@@ -25,6 +25,11 @@ controller key the anchor names (K6), and two install keys, `install1` and `inst
                      no release active (a first start, or after a lost record under MINIMUM; a power on reset of a
                      provisioned app reads its record from its file and carries on)
 
+`--threshold K` makes the anchor trust K authority keys (`authority`, then `authority2` to `authorityK`, made when absent) and
+require K of them on every release, as `prismpath dist anchor --threshold` does. All K sign the boot release, so a fleet
+provisioned at K above 1 admits it at once. The bounds are signed by the install keys, whose threshold is the install
+threshold and not this one. K is 1 to 4.
+
 and signs `cf/pp_app_policy.tbl` in place (integrations/cfs/ground/table.py), which the app no longer loads at start.
 The ground keeps `KEYS`, and pins its `authority.pub` and `instance.pub` when it verifies a downlinked run.
 
@@ -37,13 +42,8 @@ import argparse
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[2]
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
-
-from integrations.cfs.ground import table  # noqa: E402
-from prismpath.ledgers import core_evidence  # noqa: E402
+from integrations.cfs.ground import table
+from prismpath.ledgers import core_evidence
 
 
 def instance_seed(instance_key: Path) -> bytes:
@@ -54,19 +54,22 @@ def instance_seed(instance_key: Path) -> bytes:
 
 
 ANCHOR_FORMAT = "prismpath.dist-trust/2"
+MAX_AUTHORITY_KEYS = 4                              # S4: the most authority keys one anchor holds
 
 
 def anchor_document(authority_publics, *, controller_public: bytes, stream: str, target: str = "cfs",
                     install_publics=(), threshold: int = 2, operator_publics=(), seq: int = 0,
-                    domain: str = "") -> bytes:
+                    domain: str = "", authority_threshold: int = 1) -> bytes:
     """The trust anchor of P4, `prismpath.dist-trust/2`, in canon/2: the authority keys (every entry in the role
-    `authority`), the threshold of S6, the controller key (K6), `fresh` 0, the PEP's target kind and stream, and,
+    `authority`), the threshold of S4 as `authority_threshold` (`threshold` is the install threshold), the controller key (K6), `fresh` 0, the PEP's target kind and stream, and,
     when install keys are given, the `install` member with those keys, their threshold, the operator keys, the
     install trust sequence and the hash of the reading domain the PEP was built with (CL4)."""
     from prismpath import canon
+    if not 1 <= authority_threshold <= len(authority_publics) <= MAX_AUTHORITY_KEYS:
+        raise ValueError(f"an anchor holds 1 to {MAX_AUTHORITY_KEYS} authority keys at a threshold from 1 to their number (S4)")
     keys = {canon.sha256_hex(bytes(raw)): {"public": bytes(raw).hex(), "role": "authority"} for raw in authority_publics}
     doc = {"controller": bytes(controller_public).hex(), "encoding": "canon/2", "format": ANCHOR_FORMAT, "fresh": 0,
-           "keys": keys, "stream": stream, "target": target, "threshold": 1}
+           "keys": keys, "stream": stream, "target": target, "threshold": authority_threshold}
     if install_publics:
         if not 1 <= threshold <= len(install_publics) <= 4 or len(operator_publics) > 4 or len(domain) != 64:
             raise ValueError("an install member holds 1 to 4 install keys at a threshold from 1 to their number, at "
@@ -82,17 +85,17 @@ def anchor_document(authority_publics, *, controller_public: bytes, stream: str,
 
 
 def app_layout(monitor_stale: int = 0) -> list:
-    """The app's layout labels as (register, role, min, max, stale) rows, from its layout header, the monitor's field
+    """The app's layout labels as (register, name, role, min, max, stale) rows, from its layout header, the monitor's field
     independent with the build's staleness bound and the proposer's in a build with no monitor (AF10)."""
     from integrations.cfs.prismpath_app.policy import gen_image
     roles = {"COMMAND": table.COMMAND, "PARAMETER": table.PARAMETER, "INDEPENDENT": table.INDEPENDENT,
              "PROPOSER": table.PROPOSER}
     rows = []
-    for reg, _name, _kind, _off, _width, low, high, role in gen_image.layout_rows():
+    for reg, name, _kind, _off, _width, low, high, role in gen_image.layout_rows():
         role = roles[role]
         if role == table.INDEPENDENT and monitor_stale == 0:
             role = table.PROPOSER
-        rows.append((reg, role, low, high, monitor_stale if role == table.INDEPENDENT else 0))
+        rows.append((reg, name, role, low, high, monitor_stale if role == table.INDEPENDENT else 0))
     return rows
 
 
@@ -107,15 +110,16 @@ def public_raw(private) -> bytes:
     return private.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
 
 
-def boot_release(data: bytes, authority_key: Path, *, seq: int = 1, stream: str = table.STREAM, now: int = None,
+def boot_release(data: bytes, authority_keys, *, seq: int = 1, stream: str = table.STREAM, now: int = None,
                  days: int = 365) -> list:
     """The statement files of a first release of the table `data`: its widening statement, then its envelope with the
-    table's image attestation. Its `not_before` is 0, so a vehicle whose clock has not been set yet (a cFE that
-    counts from its epoch) still admits it, and it expires `days` after the ground's `now`."""
+    table's image attestation. Both are signed by every key in `authority_keys` (S4, as many as the anchor's
+    threshold needs). Its `not_before` is 0, so a vehicle whose clock has not been set yet (a cFE that counts from its
+    epoch) still admits it, and it expires `days` after the ground's `now`."""
     import time
     from prismpath.hotswap import policy_pack
     now = int(time.time()) if now is None else now
-    sealed = table.seal_table(data, [policy_pack._load_private(str(authority_key))], seq=seq, stream=stream,
+    sealed = table.seal_table(data, [policy_pack._load_private(str(key)) for key in authority_keys], seq=seq, stream=stream,
                               not_before=0, expires=now + 86400 * days, widens=True, froms=[])
     return [table.statement_file(*sealed[0]), table.statement_file(*sealed[1], table.image_sig(data))]
 
@@ -145,12 +149,13 @@ def bounds(keys: Path, ceiling_tables, floor: bytes, *, stream: str = table.STRE
     """IS3, CL1, AF10: the statement files of a ceiling that lists the table bodies `ceiling_tables` and `floor`, and of
     the action floor `floor`, a `cfs.table` body that names the app's layout and command register, each at install
     sequence `seq` and signed by both install keys in `keys`. Their `not_before` is 0, as the boot release's is."""
+    from integrations.cfs import dist_kind  # noqa: F401  (registers the cfs kind, whose table floor is read to name its purposes)
     from prismpath.distribution import floor as floors, install, kinds
     from prismpath.hotswap import policy_pack
     signers = [policy_pack._load_private(str(Path(keys) / f"{name}.key")) for name in INSTALL_KEYS]
     import hashlib
     layout = hashlib.sha256(table.layout_document(app_layout(monitor_stale))).hexdigest()
-    command = next(reg for reg, role, *_rest in app_layout(monitor_stale) if role == table.COMMAND)
+    command = next(reg for reg, _name, role, *_rest in app_layout(monitor_stale) if role == table.COMMAND)
     pairs = install.seal_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([*ceiling_tables, floor])},
                              stream=stream, seq=seq, target="cfs", signers=signers)
     # the app holds the floor to AF9 and AF10 against the layout it is built with, which the hash names
@@ -163,25 +168,35 @@ def bounds(keys: Path, ceiling_tables, floor: bytes, *, stream: str = table.STRE
 
 def provision(exe_dir: Path, keys: Path, *, stream: str = table.STREAM, monitor_stale: int = 0,
               operator_publics=(), boot: bool = True, now: int = None, ceiling_tables=(),
-              floor: bytes = None) -> dict:
+              floor: bytes = None, authority_threshold: int = 1) -> dict:
     """Provision the build at `exe_dir` with the keys in `keys`, made when absent. The app takes the ceiling that lists
     `ceiling_tables` and `floor`, and the action floor `floor`, with the anchor. It invents no bounds, so without
-    `floor` it brings none and says the app takes no release until they arrive (IS3)."""
+    `floor` it brings none and says the app takes no release until they arrive (IS3). `authority_threshold` K above 1
+    makes the anchor trust K authority keys, `authority` and the K minus 1 named `authority2` and up, made when absent."""
     from prismpath.ledgers import root_statement
+    if not 1 <= authority_threshold <= MAX_AUTHORITY_KEYS:
+        raise ValueError(f"the authority threshold is 1 to {MAX_AUTHORITY_KEYS} (S4)")
     keys = Path(keys)
     authority_key, authority_pub, instance_key, _instance_pub = core_evidence.ensure_keys(keys)
     for name in ("controller", *INSTALL_KEYS):
         if not (keys / f"{name}.pub").exists():
             root_statement.keygen(str(keys), name)
     install_publics = [(keys / f"{name}.pub").read_bytes() for name in INSTALL_KEYS]
+    extra_authorities = [f"authority{number}" for number in range(2, authority_threshold + 1)]
+    for name in extra_authorities:
+        if not (keys / f"{name}.pub").exists():
+            root_statement.keygen(str(keys), name)
+    authority_keys = [authority_key] + [keys / f"{name}.key" for name in extra_authorities]
+    authority_publics = [authority_pub.read_bytes()] + [(keys / f"{name}.pub").read_bytes() for name in extra_authorities]
     cf = Path(exe_dir) / "cf"
     (cf / "pp_authority.pub").write_bytes(authority_pub.read_bytes())
     seed = cf / "pp_instance.key"
     seed.write_bytes(instance_seed(instance_key))
     seed.chmod(0o600)
-    anchor = anchor_document([authority_pub.read_bytes()], controller_public=(keys / "controller.pub").read_bytes(),
+    anchor = anchor_document(authority_publics, controller_public=(keys / "controller.pub").read_bytes(),
                              stream=stream, install_publics=install_publics, threshold=len(INSTALL_KEYS),
-                             operator_publics=operator_publics, domain=domain(monitor_stale))
+                             operator_publics=operator_publics, domain=domain(monitor_stale),
+                             authority_threshold=authority_threshold)
     (cf / "pp_trust.anchor").write_bytes(anchor)
     for old in cf.glob("pp_bring*.pps"):
         old.unlink()
@@ -198,7 +213,7 @@ def provision(exe_dir: Path, keys: Path, *, stream: str = table.STREAM, monitor_
     for k in range(2):
         (cf / f"pp_boot{k}.pps").unlink(missing_ok=True)
     if boot:
-        for k, data in enumerate(boot_release(table.split(tbl.read_bytes())[1], authority_key, stream=stream, now=now)):
+        for k, data in enumerate(boot_release(table.split(tbl.read_bytes())[1], authority_keys, stream=stream, now=now)):
             (cf / f"pp_boot{k}.pps").write_bytes(data)
     return {"authority": str(cf / "pp_authority.pub"), "instance": str(seed), "table": str(tbl),
             "anchor": str(cf / "pp_trust.anchor"), "bounds": brought}
@@ -212,10 +227,13 @@ def main(argv=None) -> int:
                         help="a signed table file the ceiling lists, repeatable")
     parser.add_argument("--floor-table", type=Path, default=None, metavar="TBL",
                         help="the signed table file of the action floor, which the ceiling lists too")
+    parser.add_argument("--threshold", type=int, default=1,
+                        help="how many of the authority keys must sign a release (S4); the anchor trusts that many")
     args = parser.parse_args(argv)
     floor = table.body_of(table.split(args.floor_table.read_bytes())[1]) if args.floor_table else None
     tables = [table.body_of(table.split(path.read_bytes())[1]) for path in args.ceiling_table]
-    for name, path in provision(args.exe_dir, args.keys, ceiling_tables=tables, floor=floor).items():
+    for name, path in provision(args.exe_dir, args.keys, ceiling_tables=tables, floor=floor,
+                                authority_threshold=args.threshold).items():
         print(f"{name}: {path}")
     return 0
 

@@ -8,7 +8,7 @@ loaded is refused with "no enforcement point of kind", and an artifact whose rea
 read. `load_cfs` registers the `cfs` kind from a source tree when `policy compile --target cfs` asks for it. `load` imports the `agent` and `gateway` kinds, and registers the reader of `net.dests` that finds the XDP
 edge's own reader (`prismpath-ebpf/net_dist.py`) beside the package when a destination table is first read. That
 module registers its reader and its comparator itself when it is imported. A tree that does not carry it refuses the
-artifact rather than guessing at it.
+artifact rather than guessing at it. Neither tree is put on `sys.path`; `prismpath.tree_modules` reaches them.
 
 `prismpath.cli.main`, `python -m prismpath.mission_control`, the agent's hook (through `prismpath.agent.commands`)
 and the gateway (through `prismpath.gateway.proxy`) load what they use. A tool that verifies or compares envelopes
@@ -19,6 +19,8 @@ from __future__ import annotations
 import importlib
 import sys
 from pathlib import Path
+
+from prismpath import tree_modules
 
 EDGE_DIR = Path(__file__).resolve().parents[1] / "prismpath-ebpf"
 
@@ -32,8 +34,7 @@ def edge_reader():
         return sys.modules["net_dist"]
     if not (EDGE_DIR / "net_dist.py").is_file():
         raise kinds.Refused(kinds.BAD_FORMAT, "this tree has no reader of the XDP edge's destination table")
-    if str(EDGE_DIR) not in sys.path:
-        sys.path.insert(0, str(EDGE_DIR))
+    tree_modules.serve_flat_modules(EDGE_DIR)
     return importlib.import_module("net_dist")
 
 
@@ -56,9 +57,8 @@ def load_cfs() -> None:
     it leaves the kind unregistered, and the command that asked refuses rather than check nothing."""
     if not (REPO_DIR / "integrations" / "cfs" / "dist_kind.py").is_file():
         return
-    if str(REPO_DIR) not in sys.path:
-        sys.path.insert(0, str(REPO_DIR))
     try:
+        tree_modules.load_package("integrations", REPO_DIR / "integrations")
         module = importlib.import_module("integrations.cfs.dist_kind")
     except ImportError as error:
         raise CfsUnavailable(f"the cFS app in this tree could not be loaded ({error})") from error

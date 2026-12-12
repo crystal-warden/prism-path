@@ -62,6 +62,7 @@ def _lines(case: dict) -> list:
                              ("revoked_envelopes", "revoked_envelope"), ("revoked_policies", "revoked_policy")):
             lines += [f"{word} {item}" for item in trust[member]]
         lines += [f"raised {stream} {seq}" for stream, seq in trust["floors"].items()]
+        lines.append(f"threshold {trust['threshold']}")
         lines.append(f"trust 1 {trust['trust_seq']} {trust['trust_id'] or '-'} {trust['time_floor']}")
     pep = case["pep"]
     lines.append(f"pep {pep['kind']} {pep['stream']} {pep['floor']['seq']} {pep['body_bound']} {int(pep['has_clock'])}")
@@ -202,14 +203,14 @@ def _mesh_domain() -> str:
     return install.domain_sha256(MeshAdapter())
 
 
-def _bounded_anchor(stream: str, authorities=("A",), controller=None, fresh=0) -> bytes:
+def _bounded_anchor(stream: str, authorities=("A",), controller=None, fresh=0, threshold=1) -> bytes:
     """IS3: the `/2` anchor of a bounded mesh point, byte for byte as _dist.MeshPep writes it, with the install key BK."""
     from prismpath.distribution import install
     part = install.anchor_part([_dist.public(name) for name in _dist.BOUND_KEYS], threshold=1, seq=0,
                                domain=_mesh_domain())
     return _dist.trust_module.anchor_bytes([_dist.public(name) for name in authorities], target="mesh", stream=stream,
                                            controller=_dist.public(_controller_of(authorities, controller)),
-                                           fresh=fresh, install=part)
+                                           fresh=fresh, install=part, threshold=threshold)
 
 
 def _bound_sets(stream: str) -> list:
@@ -221,7 +222,7 @@ def _bound_sets(stream: str) -> list:
                             not_before=_dist.NOT_BEFORE)
 
 
-def _provision_lines(stream: str, now: int, authorities=("A",), controller=None, fresh=0) -> list:
+def _provision_lines(stream: str, now: int, authorities=("A",), controller=None, fresh=0, threshold=1) -> list:
     """The harness lines that provision a mesh node as _dist.MeshPep does: its domain, the keys of the bounded anchor,
     the controller key held in the store as the Python machine holds it, the install part with the anchor's
     fingerprint, and the ceiling it brings."""
@@ -231,7 +232,8 @@ def _provision_lines(stream: str, now: int, authorities=("A",), controller=None,
              f"ckey {env.key_id(_dist.public(controller))} {_dist.public(controller).hex()}"]
     if fresh:
         lines.append(f"fresh {fresh}")
-    fingerprint = hashlib.sha256(_bounded_anchor(stream, authorities, controller, fresh)).hexdigest()
+    lines.append(f"threshold {threshold}")
+    fingerprint = hashlib.sha256(_bounded_anchor(stream, authorities, controller, fresh, threshold)).hexdigest()
     lines += [f"ikey {_dist.public(name).hex()}" for name in _dist.BOUND_KEYS]
     lines.append(f"install 1 0 {_mesh_domain()} {fingerprint}")
     return lines + [*(f"bring {sealed.hex()} {body.hex()}" for sealed, body in _bound_sets(stream)),
@@ -305,7 +307,7 @@ def _python_steps(script: list, *, hold: bool, tmp_path, controller=None, fresh=
     return out
 
 
-def _c_lines(script: list, *, hold: bool, controller=None, fresh=0, clock=True, bounds=True) -> list:
+def _c_lines(script: list, *, hold: bool, controller=None, fresh=0, clock=True, bounds=True, threshold=1) -> list:
     first = script[0]
     authorities = first[3] if first[0] == "provision" and len(first) > 3 else ("A",)
     lines = []
@@ -319,7 +321,8 @@ def _c_lines(script: list, *, hold: bool, controller=None, fresh=0, clock=True, 
         op, args = step[0], step[1:]
         if op == "provision":
             if bounds:
-                lines += _provision_lines(args[0], args[1], args[2] if len(args) > 2 else ("A",), controller, fresh)
+                lines += _provision_lines(args[0], args[1], args[2] if len(args) > 2 else ("A",), controller, fresh,
+                                         threshold)
             else:
                 lines.append(f"provision {args[0]} {args[1]}")
         elif op == "provision_anchor":
@@ -883,6 +886,143 @@ def test_a_rotation_that_names_a_key_it_may_not_answers_as_the_python_machine(ho
     lines = _same(host_check, tmp_path, script)
     assert [_events(lines[k])[0][1] for k in (1, 2, 4, 6)] == ["dist:rotation-invalid"] * 4
     assert _records(lines[6])[0].trust_seq == 2
+
+
+def test_a_key_offered_twice_counts_once_toward_the_threshold(host_check):
+    """S4. The container reader refuses a repeated key id (case 373), so counting is never handed one, and this holds
+    the counting itself: at a threshold of 2 the first entry offered twice is dist:below-threshold, never a pass."""
+    case = next(case for case in CORPUS["cases"] if case["name"] == "372_one_of_three_on_mesh")
+    lines = [line for line in _lines(case) if line != "end"] + ["counting_twice", "end"]
+    done = subprocess.run([str(host_check)], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert f"counting_twice {causes.NAMES['dist:below-threshold']}" in done.stdout.splitlines()
+
+
+def _anchor_cause(host_check, names: tuple, threshold: int) -> int:
+    """The cause the C core's anchor reader answers for an anchor of the authority keys `names` at `threshold`."""
+    from prismpath.distribution import install
+    part = install.anchor_part([_dist.public(name) for name in _dist.BOUND_KEYS], threshold=1, seq=0, domain=_mesh_domain())
+    anchor = _dist.trust_module.anchor_bytes([_dist.public(name) for name in names], target="mesh", stream=S,
+                                             controller=_dist.public("V"), install=part)
+    assert anchor.endswith(b',"threshold":1}')              # Python writes only an anchor its reader takes, so the count is
+    anchor = anchor[:-2] + str(threshold).encode() + b"}"   # set in the bytes, which a threshold the keys cannot reach needs
+    out = _run21(host_check, [*_node(), "anchor_clear", f"anchor_doc {anchor.hex()}"])
+    return int(next(line for line in out if line.startswith("anchor ")).split(" ")[1])
+
+
+def test_the_anchor_reader_takes_a_threshold_from_one_to_the_keys_that_can_sign_and_never_above_four(host_check):
+    """S4 on the C core. An anchor reads at 1 whatever its keys, at 2 or more up to its number of keys, and at most 4.
+    A threshold of 0, one above the number of keys and 5 are dist:bad-format, the same as Python's reader."""
+    five = ("A", "B", "C", "D", "E")
+    bad = causes.NAMES["dist:bad-format"]
+    assert [_anchor_cause(host_check, five[:count], threshold) for count, threshold in
+            ((1, 1), (2, 1), (2, 2), (3, 3), (5, 4))] == [0] * 5
+    assert [_anchor_cause(host_check, five[:count], threshold) for count, threshold in
+            ((2, 3), (5, 5), (3, 0), (1, 2))] == [bad] * 4
+
+
+def _threshold_machine(host_check, script: list, threshold: int, authorities=("A", "B", "C")) -> list:
+    """`script` on a C mesh node provisioned with the authority keys `authorities` at `threshold`."""
+    return _c_steps(host_check, [("provision", S, N, authorities), *script], hold=False, threshold=threshold)
+
+
+def _release_by(index: int, seq: int, *names: str) -> tuple:
+    """A stage step for the release of BODIES[index] signed by each of `names`."""
+    sealed = _dist.seal("policy.ppt", BODIES[index], seq=seq, targets=("mesh",), signer=names[0], widens=True)
+    sealed = env.cosign(sealed, [_generator().test_key(name) for name in names[1:]]) if names[1:] else sealed
+    return ("stage", sealed.hex(), BODIES[index].hex(), N)
+
+
+def _stage_cause(line: str):
+    return _events(line)[0][1]
+
+
+# These releases say they widen and carry no widening statement, so one whose signatures count is refused for that
+# (V12) and one whose signatures do not reach the threshold is refused before it, which is what the tests tell apart.
+SIGNED = "dist:widening-unsigned"
+
+
+def test_case_371_372_374_375_a_node_at_a_threshold_of_two_counts_distinct_keys_and_survives_a_restart(host_check):
+    """S4, S5 on the C core, through the machine. One signature is dist:below-threshold, two distinct trusted ones
+    are taken, an unknown key does not make up the count, and the threshold is the same after a restart, so the
+    trust part holds it."""
+    script = [_release_by(0, 1, "A"), _release_by(0, 1, "A", "B"), _release_by(0, 1, "A", "U"),
+              _release_by(0, 1, "A", "B", "C"), ("restart", N), _release_by(0, 1, "A"), _release_by(0, 1, "B", "C")]
+    lines = _threshold_machine(host_check, script, 2)
+    causes_seen = [_stage_cause(lines[index]) for index in (1, 3, 6)]
+    assert causes_seen == ["dist:below-threshold"] * 3
+    assert [_stage_cause(lines[index]) for index in (2, 4, 7)] == [SIGNED] * 3
+    assert _stage_cause(_threshold_machine(host_check, [_release_by(0, 1, "A")], 1)[1]) == SIGNED
+
+
+def _rotation_step(seq: int, add: str, signers: tuple, threshold=None, retire: str = "") -> tuple:
+    body = _dist.rotation(add, retire, threshold)
+    sealed = _dist.trust_statement("trust.rotation", body, seq=seq, signers=signers, targets=("mesh",))
+    return ("stage", sealed.hex(), body.hex(), N)
+
+
+def test_case_376_a_rotation_changes_the_threshold_under_the_rule_of_o5(host_check):
+    """O2, O5 on the C core. A rotation that adds D and sets 3 is taken when two old keys and D sign it, and then two
+    signatures are dist:below-threshold and three are taken. One old signature is dist:below-threshold, none of the
+    new key is dist:rotation-invalid, a threshold of 4 that three signatures cannot meet is dist:rotation-invalid, 5 and
+    0 are dist:bad-format, and none of the refused ones moves the trust sequence."""
+    script = [_rotation_step(1, "D", ("A", "D"), 3), _rotation_step(1, "D", ("A", "B"), 3),
+              _rotation_step(1, "D", ("A", "B", "D"), 4), _rotation_step(1, "D", ("A", "B", "D"), 5),
+              _rotation_step(1, "D", ("A", "B", "D"), 0), _rotation_step(1, "D", ("A", "B", "D"), 3),
+              _release_by(0, 1, "A", "B"), _release_by(0, 1, "A", "B", "D"), ("restart", N), _release_by(0, 1, "A", "B")]
+    lines = _threshold_machine(host_check, script, 2)
+    assert [_events(lines[index])[0][1] for index in (1, 2, 3, 4, 5)] == [
+        "dist:below-threshold", "dist:rotation-invalid", "dist:rotation-invalid", "dist:bad-format", "dist:bad-format"]
+    assert all(_records(lines[index])[0].trust_seq == 0 for index in (1, 2, 3, 4, 5))
+    assert _events(lines[6]) == [("trust-applied", None)] and _records(lines[6])[0].trust_seq == 1
+    assert _stage_cause(lines[7]) == "dist:below-threshold" and _stage_cause(lines[8]) == SIGNED
+    assert _stage_cause(lines[10]) == "dist:below-threshold"                  # held through the restart
+
+
+def test_a_rotation_keeps_the_threshold_when_it_names_none_and_the_retired_key_does_not_sign_for_the_store_it_leaves(
+        host_check):
+    """O5. A rotation without a `threshold` leaves a store at 2 at 2, so a release by one key is still below it. A
+    rotation that retires A and raises the threshold to 3 is signed by A, B, C and the added E, and A's signature does
+    not count among the keys it leaves, so with A, B and E alone it is dist:rotation-invalid and with C as well it is
+    applied."""
+    kept = _threshold_machine(host_check, [_rotation_step(1, "D", ("A", "B", "D")), _release_by(0, 1, "A"),
+                                           _release_by(0, 1, "A", "B")], 2)
+    assert _events(kept[1]) == [("trust-applied", None)]
+    assert [_stage_cause(kept[2]), _stage_cause(kept[3])] == ["dist:below-threshold", SIGNED]
+    script = [_rotation_step(1, "E", ("A", "B", "E"), 3, retire="A"), _rotation_step(1, "E", ("A", "B", "C", "E"), 3, retire="A"),
+              _release_by(0, 1, "B", "C"), _release_by(0, 1, "B", "C", "E")]
+    lines = _threshold_machine(host_check, script, 2)
+    assert _stage_cause(lines[1]) == "dist:rotation-invalid" and _records(lines[1])[0].trust_seq == 0
+    assert _events(lines[2]) == [("trust-applied", None)]
+    assert [_stage_cause(lines[3]), _stage_cause(lines[4])] == ["dist:below-threshold", SIGNED]
+
+
+def _trust_part(host_check, threshold: int) -> bytes:
+    out = _threshold_machine(host_check, [("trustpart",)], threshold, ("A", "B", "C", "D", "E"))
+    return bytes.fromhex(out[1].split()[2])
+
+
+def test_the_trust_part_of_a_threshold_of_one_is_the_older_bytes_and_a_higher_one_adds_four(host_check):
+    """The durable trust part writes the threshold only above 1, as a last four byte count, so a store at 1 is byte for
+    byte what it was. A part that is longer or holds a count it cannot reach does not read, and an older part that
+    holds none reads as 1."""
+    older, two, four = (_trust_part(host_check, threshold) for threshold in (1, 2, 4))
+    assert two == older + (2).to_bytes(4, "little") and four == older + (4).to_bytes(4, "little")
+
+    def read(raw: bytes) -> tuple:
+        lines = _c_steps(host_check, [("provision", S, N, ("A", "B", "C")), ("unpack_trust", raw.hex())], hold=False)
+        word = lines[1].split()
+        return int(word[1]), int(word[2])
+
+    assert read(older) == (0, 1) and read(two) == (0, 2)
+    for refused in (older + (1).to_bytes(4, "little"), older + (5).to_bytes(4, "little"), older + bytes(8),
+                    older + b"\x02\x00", two[:-1]):
+        assert read(refused)[0] == -1
+    assert read(older + (3).to_bytes(4, "little"))[0] == 0                     # three keys sign, so 3 is reachable
+    one_key = _c_steps(host_check, [("provision", S, N, ("A",)), ("trustpart",)], hold=False)[1].split()[2]
+    out = _c_steps(host_check, [("provision", S, N, ("A",)), ("unpack_trust", one_key),
+                                ("unpack_trust", one_key + '02000000')], hold=False)
+    assert out[1].split()[1] == "0" and out[2].split()[1] == "-1"            # one key cannot reach 2
 
 
 def test_case_131_a_ninth_key_and_a_seventeenth_retired_answer_as_the_python_machine(host_check, tmp_path):

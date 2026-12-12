@@ -774,7 +774,19 @@ Normatively, as follows.
   that is absent has no value here. The grammar applies no default, a default belongs to the target that reads the
   key. The grammar reads every value key, and the sealing tool refuses each one no target carries yet (below). An agent
   home that records a manifest (below) holds `policy.max_processes` and `policy.local_model` as the process limit and
-  the local model route of `prismpath agent run`, and refuses the other values.
+  the local model route of `prismpath agent run`, and refuses the other values. The per call sandbox holds the
+  process limit as the most tasks the command may have at once, its own first process included, in the first of three
+  ways that works. Where the user owns a cgroup v2 subtree (under systemd, below `user@UID.service`, which the user's
+  manager delegates to the user) with the pids controller, the command runs in a new cgroup there with `pids.max` set to
+  the limit, and the cap is exact whatever else the user starts or ends. Where that subtree cannot be written but the
+  user's systemd manager can be reached, the command is started by `systemd-run --user --scope -p TasksMax=N`, which is
+  the same cap through the manager. Where neither is there, the limit is the kernel's per user `RLIMIT_NPROC`, set to
+  the user's process count at the start of the command plus `policy.max_processes`, a soft cap, since when other
+  processes of the same user end during the command it can start that many more. Bubblewrap's own two tasks are not
+  counted against the limit. The sandbox never writes a cgroup the user does not own, never turns a controller on in
+  another cgroup and never changes a unit. The observation of a command names the method that held the limit
+  (`limit_method`, one of `cgroup`, `systemd-scope` or `rlimit`), and the Python and Rust runners choose and name it the
+  same way.
 - **Context Cloud.** `policy.cc_protected` (list of names as `agent.zones` holds them: 1 to 512 characters of `[A-Za-z0-9_.:@-]`, no `/`, at most 10,000), `policy.cc_index` with `policy.cc_index_sha256`,
   `policy.cc_freshness_s` (1 and up, the oldest index a reading may use), `policy.cc_required_certainty` (`certain`
   or `likely`) and `policy.cc_engine_agreement` (1 to 64, the engines that must agree, Context Cloud's own answer counting as one). The grammar reads them. What
@@ -1153,9 +1165,36 @@ one: `prismpath agent init --policy FILE --reset-floor`, which refuses unless th
 discarded floor beside a notice `agent status` shows until it is removed, and records the policy with a new floor.
 What the home cannot tell from inside: a whole set of files it signed earlier (floor, attestation, copy and policy file
 of one earlier time) put back together, and a home emptied of its floor, attestation and copy and initialised again.
-Neither needs the authority key, only write access to the home and its own older files. Closing them needs a witness
-held outside the home, for example the last generation reported to the distribution controller and checked against
-it, which this version does not build. A plain `agent init` in a
+Neither needs the authority key, only write access to the home and its own older files. A home that names a witness
+closes both within the limits below. It names the witness it already names for its runs (`witness.pub`, the raw key it
+pins, and `witness.url`), and the witness pins the home's authority public key on its own side
+(`prismpath witness init --home-authority`), for this statement kind and no other, so an authority key never signs a
+root and an instance key never signs a home. A home reports each generation it writes as a `prismpath-home-generation/1`
+statement signed by its authority key. It carries the home id (the authority key's id), the generation, the SHA-256 of
+the signed floor file (of nothing for a home with no floor), the signer's `time_us`, and for a reset a `reset_from`
+generation with a reason. The witness keeps one head per home and applies one rule. A generation never goes down, and
+the same generation always means the same floor. A request that breaks the rule is refused and leaves the head as it
+was. The witness answers with its own `prismpath-home-witness/1` cosignature, which the home checks under the witness
+key it pins and keeps in `witness.home.json`. `agent init` and `agent zones set` in a home that recorded a manifest
+report the generation and floor they are about to write before they write anything, and they hold the home as it
+stands against the witness's head first. They fail closed and change nothing when the witness does not answer, answers
+under another key, or finds the home older than its generation (cause 176 `agent:home-generation-older`) or emptied,
+which is a home with no floor under a witness that holds a later generation (cause 177 `agent:home-emptied`). `agent
+doctor` and `agent verify` ask the witness live and refuse the same two. The hook asks no one. It compares the home's
+generation and floor with the last answer the home kept, from init, zones set, doctor or verify, and refuses every
+call with the same cause when the home is behind it, so the hook has no network dependency and an unreachable witness
+never stops an agent. That is the limit. A home put back to an older generation is found at the next init, zones set,
+doctor or verify, and by the hook only while the answer the home kept is newer than the files put back. A set put back
+together with the kept answer passes the hook until one of those four runs. The files that name the witness are files
+of the home, so write access to the home can also remove the check, and only a witness url and key the owner keeps
+outside the home (`agent verify --witness-pub KEY --ask-witness URL`) stands then. A home that names no witness behaves
+as it did. A legitimate move backward is a reset, the owner's statement signed by the authority key with an explicit
+`reset_from` generation and a reason. `agent init --reset-floor` signs one for the floor it discards, and `agent
+witness-reset --reason TEXT` signs one for a restored backup or a home moved to another place. The witness accepts a
+reset only from the generation it holds now, so an old reset cannot be played again, and keeps each with its reason. A
+plain lower generation with no reset is refused. Whoever holds the authority key can sign a reset, so the witness shows
+a rollback by someone who only writes the home's files and shows the key holder's own reset as a reset, with its
+reason, never as nothing. A plain `agent init` in a
 home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
 missing) changes nothing and says to run `agent init --policy` again; recording a policy over such a manifest puts
 `unverified` at the head of its loosened list alongside what it loosens against the copy's terms as they read, so it
@@ -1172,6 +1211,13 @@ does not name is said aloud and marks every receipt of the run, so no unsigned w
 said on stderr and marks every receipt the run's hook writes (`uncovered`, the sorted flags, beside the reading on the journal line
 and under the signed root through the journal hash in `run.json`). `agent verify` and `agent status` report the marked receipts of each run. A line without
 the mark is byte for byte what it was before the mark existed.
+
+**Who decided a run's receipts.** Each receipt names its own `decider`, `python` for the Python hook and `rust` for the Rust
+hook, so a session that both hooks wrote to holds receipts of both. The seal records the deciders it saw in `run.json`: `decider`
+(one name) when one decider wrote every receipt, which is the member every earlier seal carries and still verifies as before, or
+`deciders` (a sorted list of two or more known names) when both did, never both members. Verify holds each receipt to the name
+or names `run.json` records and refuses a run whose list names a decider no receipt names. A run of several deciders is
+sealed only when each is a known one.
 
 **The journal line.** Each line of a run's `journal.jsonl` carries `"format": "prismpath.journal-line/1"` beside its
 index, its reading and its receipt, and the extras it may hold. A line with no format member was written before journal

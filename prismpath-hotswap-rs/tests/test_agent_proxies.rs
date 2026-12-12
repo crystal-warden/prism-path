@@ -19,7 +19,7 @@ use support::{build_tree, client, corpus, expand, spell, spell_text, Scratch};
 use prismpath_hotswap_rs::agent_egress::address::{address_refusal, parse_authority};
 use prismpath_hotswap_rs::agent_egress::gate::{GateSetup, PolicyGate};
 use prismpath_hotswap_rs::agent_egress::{EgressConfig, EgressProxy, Tunnel};
-use prismpath_hotswap_rs::agent_mcp::{McpGovernor, McpSetup, Proxy};
+use prismpath_hotswap_rs::agent_mcp::{read_bounded_line, Bounded, McpGovernor, McpSetup, Proxy, MAX_LINE};
 use prismpath_hotswap_rs::agent_policy::agent_domain;
 use prismpath_hotswap_rs::core_image::ReadingDomain;
 use prismpath_hotswap_rs::sandbox::profile::Profile;
@@ -273,4 +273,41 @@ fn every_egress_group_answers_logs_and_receipts_as_python_did() {
         }
     }
     assert!(wrong.is_empty(), "{} differences, first: {:#?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+}
+
+/// Every line `read_bounded_line` finds in `bytes`, with a dropped one as `None`, read through a reader whose buffer holds
+/// `buffer` bytes so the discarding crosses refills.
+fn bounded_lines(bytes: &[u8], buffer: usize) -> Vec<Option<Vec<u8>>> {
+    let mut source = std::io::BufReader::with_capacity(buffer, bytes);
+    let (mut line, mut found) = (Vec::new(), Vec::new());
+    loop {
+        match read_bounded_line(&mut source, &mut line) {
+            Bounded::End => return found,
+            Bounded::Line => found.push(Some(line.clone())),
+            Bounded::TooLong => {
+                assert!(line.is_empty(), "a dropped line is not kept");
+                found.push(None);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_over_four_mebibytes_is_dropped_and_the_next_one_is_read() {
+    assert_eq!(MAX_LINE, 4_194_304);
+    let at_the_limit = [vec![b'a'; MAX_LINE], b"\n".to_vec()].concat();
+    let over = [vec![b'b'; MAX_LINE + 1], b"\n".to_vec()].concat();
+    let way_over = [vec![b'c'; 5 * 1024 * 1024], b"\n".to_vec()].concat();
+    let bytes = [b"first\n".to_vec(), at_the_limit.clone(), over, way_over, b"last\n".to_vec()].concat();
+    for buffer in [8 * 1024, 64 * 1024] {
+        let found = bounded_lines(&bytes, buffer);
+        assert_eq!(found, vec![Some(b"first\n".to_vec()), Some(at_the_limit.clone()), None, None, Some(b"last\n".to_vec())], "buffer {buffer}");
+    }
+}
+
+#[test]
+fn a_last_line_with_no_newline_is_read_or_dropped_by_the_same_bound() {
+    assert_eq!(bounded_lines(&vec![b'd'; MAX_LINE], 4096), vec![Some(vec![b'd'; MAX_LINE])]);
+    assert_eq!(bounded_lines(&vec![b'e'; MAX_LINE + 1], 4096), vec![None]);
+    assert_eq!(bounded_lines(b"a\n\nb", 4096), vec![Some(b"a\n".to_vec()), Some(b"\n".to_vec()), Some(b"b".to_vec())]);
 }

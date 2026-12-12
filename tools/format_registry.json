@@ -82,7 +82,7 @@
    "version": 1,
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
-    "prismpath-hotswap-rs/src/core_image/evidence/release.rs"
+    "prismpath-hotswap-rs/src/core_evidence/release.rs"
    ],
    "held_by": [
     "prismpath/tests/test_evidence_verify.py"
@@ -93,7 +93,7 @@
    "version": 1,
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
-    "prismpath-hotswap-rs/src/core_image/evidence/release.rs"
+    "prismpath-hotswap-rs/src/core_evidence/release.rs"
    ],
    "held_by": [
     "prismpath/tests/test_evidence_verify.py"
@@ -107,7 +107,7 @@
     "integrations/cfs/ground/table.py",
     "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_kernel.h",
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
-    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
+    "prismpath-hotswap-rs/src/core_evidence/mod.rs",
     "prismpath/agent/commands.py",
     "prismpath/distribution/legacy.py",
     "prismpath/onion/home.py"
@@ -127,8 +127,9 @@
     "integrations/governed_net/receipt_logger.py",
     "integrations/governed_population/evidence.py",
     "integrations/governed_population/k8s/webhook.py",
-    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
-    "prismpath/exports/gemara.py",
+    "prismpath-hotswap-rs/src/core_evidence/mod.rs",
+    "prismpath/exports/gemara_decision_records.py",
+    "prismpath/exports/gemara_record_loading.py",
     "prismpath/ledgers/evidence.py",
     "prismpath/ledgers/run_store.py",
     "prismpath/ports/receipts.py"
@@ -142,7 +143,7 @@
    "version": 1,
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
-    "prismpath-hotswap-rs/src/core_image/evidence/root.rs"
+    "prismpath-hotswap-rs/src/core_evidence/root.rs"
    ],
    "held_by": [
     "prismpath/tests/test_core_evidence.py",
@@ -158,8 +159,8 @@
     "integrations/cfs/ground/downlink.py",
     "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_run.h",
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
-    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
-    "prismpath-hotswap-rs/src/core_image/evidence/root.rs",
+    "prismpath-hotswap-rs/src/core_evidence/mod.rs",
+    "prismpath-hotswap-rs/src/core_evidence/root.rs",
     "prismpath/ledgers/signer_daemon.py",
     "prismpath/ledgers/witness.py"
    ],
@@ -173,8 +174,8 @@
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
-    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
-    "prismpath-hotswap-rs/src/core_image/evidence/verify.rs"
+    "prismpath-hotswap-rs/src/core_evidence/mod.rs",
+    "prismpath-hotswap-rs/src/core_evidence/verify.rs"
    ],
    "held_by": [
     "prismpath/tests/test_evidence_verify.py"
@@ -198,7 +199,7 @@
     "prismpath-hotswap-rs/src/core_image/policy.rs",
     "prismpath/agent/mcp_proxy.py",
     "prismpath/agent/policy.py",
-    "prismpath/exports/gemara.py",
+    "prismpath/exports/gemara_policy_rules.py",
     "prismpath/kernel/core_render.py",
     "prismpath/kernel/decision.py",
     "prismpath/kernel/policy_source.py",
@@ -239,13 +240,15 @@
    "version": 1,
    "owner": "prismpath/gateway/agents.py",
    "readers": [
+    "prismpath-hotswap-rs/src/gateway/agents.rs",
     "prismpath/gateway/dist_kind.py"
    ],
    "held_by": [
     "prismpath/tests/test_agent_control_files.py",
     "prismpath/tests/test_composer.py",
     "prismpath/tests/test_composer_hardening.py",
-    "prismpath/tests/test_composer_join.py"
+    "prismpath/tests/test_composer_join.py",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {
@@ -253,13 +256,15 @@
    "version": 1,
    "owner": "prismpath/gateway/agents.py",
    "readers": [
+    "prismpath-hotswap-rs/src/gateway/agents.rs",
     "prismpath/gateway/dist_kind.py"
    ],
    "held_by": [
     "prismpath/tests/test_agent_control_files.py",
     "prismpath/tests/test_composer.py",
     "prismpath/tests/test_composer_hardening.py",
-    "prismpath/tests/test_composer_join.py"
+    "prismpath/tests/test_composer_join.py",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {
@@ -387,10 +392,12 @@
    "version": 1,
    "owner": "prismpath/distribution/kinds.py",
    "readers": [
+    "prismpath-hotswap-rs/src/gateway/grants.rs",
     "prismpath/gateway/grants.py"
    ],
    "held_by": [
-    "prismpath/tests/test_distribution_gateway.py"
+    "prismpath/tests/test_distribution_gateway.py",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {
@@ -398,10 +405,12 @@
    "version": 1,
    "owner": "prismpath/gateway/identity.py",
    "readers": [
+    "prismpath-hotswap-rs/src/gateway/identity.rs",
     "prismpath/gateway/dist_kind.py"
    ],
    "held_by": [
-    "prismpath-hotswap-rs/tests/test_distribution_pep.rs"
+    "prismpath-hotswap-rs/tests/test_distribution_pep.rs",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {
@@ -409,10 +418,12 @@
    "version": 1,
    "owner": "prismpath/gateway/identity.py",
    "readers": [
+    "prismpath-hotswap-rs/src/gateway/identity.rs",
     "prismpath/gateway/dist_kind.py"
    ],
    "held_by": [
-    "prismpath-hotswap-rs/tests/test_distribution_pep.rs"
+    "prismpath-hotswap-rs/tests/test_distribution_pep.rs",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {
@@ -552,7 +563,7 @@
    "version": 1,
    "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
-    "prismpath-hotswap-rs/src/dist/mod.rs"
+    "prismpath-hotswap-rs/src/dist/rate_book.rs"
    ],
    "held_by": [
     "prismpath/telemetry/tests/test_preflight.py",
@@ -566,7 +577,8 @@
    "version": 1,
    "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
-    "prismpath/exports/gemara.py"
+    "prismpath/exports/gemara_decision_records.py",
+    "prismpath/exports/gemara_record_loading.py"
    ],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"
@@ -778,18 +790,31 @@
    ]
   },
   {
+   "name": "prismpath.gateway-corpus",
+   "version": 1,
+   "owner": "prismpath/portable/gateway_corpus_common.py",
+   "readers": [],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/fixtures/gateway.json",
+    "prismpath/portable/conformance/gateway.json"
+   ]
+  },
+  {
    "name": "prismpath.gateway-secrets",
    "version": 1,
    "owner": "prismpath/gateway/secret_store.py",
-   "readers": [],
+   "readers": [
+    "prismpath-hotswap-rs/src/gateway/secret_store.rs"
+   ],
    "held_by": [
-    "prismpath/tests/test_gateway_broker.py"
+    "prismpath/tests/test_gateway_broker.py",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {
    "name": "prismpath.gemara-people",
    "version": 1,
-   "owner": "prismpath/exports/gemara.py",
+   "owner": "prismpath/exports/gemara_people.py",
    "readers": [],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"
@@ -800,12 +825,14 @@
    "version": 1,
    "owner": "prismpath/gateway/grants.py",
    "readers": [
+    "prismpath-hotswap-rs/src/gateway/grants.rs",
     "prismpath/distribution/legacy.py"
    ],
    "held_by": [
     "prismpath/tests/test_gateway_grants.py",
     "prismpath/tests/test_distribution_gateway.py",
-    "prismpath/tests/test_distribution_legacy.py"
+    "prismpath/tests/test_distribution_legacy.py",
+    "prismpath-hotswap-rs/tests/test_gateway.rs"
    ]
   },
   {

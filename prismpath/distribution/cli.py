@@ -42,7 +42,7 @@ from typing import List, Optional
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import export_parser, kinds, reconcile, state_record
+from prismpath.distribution import export_parser, kinds, reconcile, state_record, trust_cli
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, check_scope, policy_meta,
                                          read_set_dir, replaced, scope_mark, seal_release, table_comparison,
@@ -56,7 +56,7 @@ def add_parser(subparsers) -> None:
     dist = subparsers.add_parser(
         'dist', help='Policy distribution: seal and verify signed releases, run the reference controller, and run a '
                      'host enforcement point that pulls from it (seal, verify, serve, enroll, offer, commit, abort, '
-                     'pep, fleet, export, revoke, rotate, rekey, anchor, install, install-trust, acknowledge)')
+                     'pep, fleet, export, revoke, rotate, rekey, sign, anchor, install, install-trust, acknowledge)')
     commands = dist.add_subparsers(dest='dist_command', metavar='<action>')
     commands.required = True
 
@@ -96,6 +96,8 @@ def add_parser(subparsers) -> None:
                            'refused before it is sealed (CL2)')
     seal.set_defaults(func=seal_cmd)
 
+    trust_cli.add_parsers(commands, _trust_args)
+
     widen = commands.add_parser('widen', help='sign the widening statement a release that allows more needs (W4)')
     widen.add_argument('--sealed', required=True, metavar='FILE', help='the sealed release it is for')
     widen.add_argument('--from', dest='froms', action='append', default=[], metavar='SHA256',
@@ -109,6 +111,7 @@ def add_parser(subparsers) -> None:
                         help='an authority public key, 32 raw bytes (`swap keygen`), repeatable')
     anchor.add_argument('--target', required=True, help='the target kind of the stream\'s PEPs')
     anchor.add_argument('--stream', required=True)
+    anchor.add_argument('--threshold', type=int, default=1, help='how many of the authority keys must sign (S4)')
     anchor.add_argument('--controller', default=None, metavar='FILE',
                         help='the controller\'s instance public key, 32 raw bytes; writes a prismpath.dist-trust/2 '
                              'anchor that names it as the first controller key (K6, P4)')
@@ -255,12 +258,6 @@ def add_parser(subparsers) -> None:
     revoke.add_argument('--floor', action='append', default=[], metavar='STREAM=SEQ', help='raise a floor (repeatable)')
     _trust_args(revoke)
     revoke.set_defaults(func=revoke_cmd)
-
-    rotate = commands.add_parser('rotate', help='seal a key rotation, signed by a trusted key and the new one')
-    rotate.add_argument('--new', required=True, metavar='PEM', help='the new authority private key')
-    rotate.add_argument('--retire', default='', metavar='KEY_ID', help='a trusted key id to retire')
-    _trust_args(rotate)
-    rotate.set_defaults(func=rotate_cmd)
 
     rekey = commands.add_parser('rekey', help='rotate, release under the new key, commit, then revoke the old key')
     _controller_args(rekey)
@@ -585,31 +582,6 @@ def widen_cmd(args) -> int:
     return 0
 
 
-def _trust_statement(args, artifact: str, body: bytes, signers: list) -> int:
-    controller = held_controller(args.held)
-    if artifact == "trust.revocation" and set(kinds.read_revocation(body)["keys"]) & controller.install_key_ids():
-        return _fail("dist:rotation-invalid", "a revocation list never names an install or an operator key id (IS7)")
-    if artifact == "trust.rotation":
-        added = env.key_id(bytes.fromhex(kinds.read_rotation(body)["add"]))
-        if added in controller.retired_authority() | controller.install_key_ids():
-            return _fail("dist:rotation-invalid", "the rotation adds a key that was retired or is held in another "
-                                                  "role (K4)")
-    targets = args.target or sorted({anchor["target"] for anchor in controller.anchors.values()})
-    if not targets:
-        return _fail("dist:target-mismatch", "the controller serves no stream, so name --target")
-    seq = args.seq if args.seq is not None else controller.trust_seq() + 1
-    try:
-        sealed = build_sealed(artifact, body, stream=env.TRUST_STREAM, seq=seq, targets=targets, signers=signers,
-                              not_before=args.not_before or int(time.time()), expires=0, held=args.held)
-    except Refused as refused:
-        return _fail(refused.cause, str(refused))
-    _write(args.out, sealed)
-    body_path = os.path.splitext(args.out)[0] + ".body"
-    _write(body_path, body)
-    _print({"sealed": args.out, "body": body_path, "seq": seq, "envelope_id": env.envelope_id(env.unseal(sealed)[0])})
-    return 0
-
-
 def revocation_body(directory: str, entries: List[str], drops: List[str], floors: List[str]) -> bytes:
     """The next revocation list: the latest one stored in the controller directory, with `entries` added,
     `drops` left out and `floors` raised. A list is cumulative (section 10)."""
@@ -650,19 +622,7 @@ def revoke_cmd(args) -> int:
         return 2
     except Refused as refused:
         return _fail(refused.cause, str(refused))
-    return _trust_statement(args, "trust.revocation", body, _authority(args.key))
-
-
-def rotation_body(new_private, retire: str = "") -> bytes:
-    from prismpath.onion import keys
-    public = keys.public_raw_of(new_private)
-    return canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": kinds.ROTATION_FORMAT,
-                               "add": public.hex(), "retire": retire})
-
-
-def rotate_cmd(args) -> int:
-    new = _authority([args.new])[0]
-    return _trust_statement(args, "trust.rotation", rotation_body(new, args.retire), _authority(args.key) + [new])
+    return trust_cli.trust_statement(args, "trust.revocation", body, _authority(args.key))
 
 
 def rekey_cmd(args) -> int:
@@ -695,7 +655,7 @@ def rekey_cmd(args) -> int:
             if change and not _confirmed(args, comparison, replaces):
                 raise Refused(widening.UNSIGNED, NOT_CONFIRMED)
             widens = widens and not change
-            rotation = rotation_body(new, old_id)
+            rotation = trust_cli.rotation_body(new, old_id)
             controller.put(build_sealed("trust.rotation", rotation, stream=env.TRUST_STREAM,
                                         seq=controller.trust_seq() + 1, targets=targets, signers=[old, new],
                                         not_before=now, expires=0), rotation)
@@ -769,7 +729,7 @@ def anchor_cmd(args) -> int:
                                        domain=domain)
         raw = anchor_bytes([_read(path) for path in args.pub], target=args.target, stream=args.stream,
                            controller=_read(args.controller) if args.controller else None, fresh=args.fresh,
-                           install=part)
+                           install=part, threshold=args.threshold)
     except Refused as refused:
         return _fail(refused.cause, str(refused))
     _write(args.out, raw)

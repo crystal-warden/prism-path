@@ -42,8 +42,9 @@ use std::path::{Path, PathBuf};
 
 use prismpath_rs::canon2::{self, Doc};
 use prismpath_rs::durable;
+use prismpath_rs::merkle::sha256_hex;
+use prismpath_rs::reading::pyjson::{self, Options};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::ackchannel::{self, AckResponse, CanonicalError};
 use crate::epochs::{chain_root, Epoch, EpochStore};
@@ -123,171 +124,13 @@ impl Finding {
     }
 }
 
-fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
-}
-
-/// A reader of Python's `json.loads` grammar that builds no value: it says whether a line is complete JSON.
-struct JsonScanner<'a> {
-    bytes: &'a [u8],
-    at: usize,
-}
-impl JsonScanner<'_> {
-    fn space(&mut self) {
-        while matches!(self.bytes.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.at += 1;
-        }
-    }
-    fn word(&mut self, word: &str) -> bool {
-        let found = self.bytes[self.at..].starts_with(word.as_bytes());
-        if found {
-            self.at += word.len();
-        }
-        found
-    }
-    fn digits(&mut self) -> usize {
-        let start = self.at;
-        while matches!(self.bytes.get(self.at), Some(b'0'..=b'9')) {
-            self.at += 1;
-        }
-        self.at - start
-    }
-    fn number(&mut self) -> bool {
-        if self.bytes.get(self.at) == Some(&b'-') {
-            self.at += 1;
-            if self.word("Infinity") {
-                return true;
-            }
-        }
-        match self.bytes.get(self.at) {
-            Some(b'0') => self.at += 1,
-            Some(b'1'..=b'9') => {
-                self.digits();
-            }
-            _ => return false,
-        }
-        if self.bytes.get(self.at) == Some(&b'.') {
-            self.at += 1;
-            if self.digits() == 0 {
-                return false;
-            }
-        }
-        if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
-            self.at += 1;
-            if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) {
-                self.at += 1;
-            }
-            if self.digits() == 0 {
-                return false;
-            }
-        }
-        true
-    }
-    fn string(&mut self) -> bool {
-        self.at += 1;
-        loop {
-            match self.bytes.get(self.at) {
-                None => return false,
-                Some(b'"') => {
-                    self.at += 1;
-                    return true;
-                }
-                Some(b'\\') => {
-                    self.at += 1;
-                    match self.bytes.get(self.at) {
-                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.at += 1,
-                        Some(b'u') => {
-                            let hex = self.bytes.get(self.at + 1..self.at + 5);
-                            if !hex.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)) {
-                                return false;
-                            }
-                            self.at += 5;
-                        }
-                        _ => return false,
-                    }
-                }
-                Some(byte) if *byte < 0x20 => return false,
-                Some(_) => self.at += 1,
-            }
-        }
-    }
-    fn value(&mut self, depth: usize) -> bool {
-        if depth > 900 {
-            return false;
-        }
-        self.space();
-        match self.bytes.get(self.at) {
-            Some(b'"') => self.string(),
-            Some(b'{') => self.members(depth),
-            Some(b'[') => self.items(depth),
-            Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => self.word("true") || self.word("false") || self.word("null") || self.word("NaN") || self.word("Infinity"),
-        }
-    }
-    fn items(&mut self, depth: usize) -> bool {
-        self.at += 1;
-        self.space();
-        if self.bytes.get(self.at) == Some(&b']') {
-            self.at += 1;
-            return true;
-        }
-        loop {
-            if !self.value(depth + 1) {
-                return false;
-            }
-            self.space();
-            match self.bytes.get(self.at) {
-                Some(b',') => self.at += 1,
-                Some(b']') => {
-                    self.at += 1;
-                    return true;
-                }
-                _ => return false,
-            }
-        }
-    }
-    fn members(&mut self, depth: usize) -> bool {
-        self.at += 1;
-        self.space();
-        if self.bytes.get(self.at) == Some(&b'}') {
-            self.at += 1;
-            return true;
-        }
-        loop {
-            self.space();
-            if self.bytes.get(self.at) != Some(&b'"') || !self.string() {
-                return false;
-            }
-            self.space();
-            if self.bytes.get(self.at) != Some(&b':') {
-                return false;
-            }
-            self.at += 1;
-            if !self.value(depth + 1) {
-                return false;
-            }
-            self.space();
-            match self.bytes.get(self.at) {
-                Some(b',') => self.at += 1,
-                Some(b'}') => {
-                    self.at += 1;
-                    return true;
-                }
-                _ => return false,
-            }
-        }
-    }
-}
-
 /// Whether `line` is complete JSON of any kind by Python's `json.loads`, which reads `NaN`, `Infinity`,
 /// `-Infinity`, numbers of any size and lone surrogate escapes that a stricter reader refuses. A line that
-/// is not is a torn write. The grammar is checked here and no value is built, so an error means the line
-/// stops short or is not JSON at all.
+/// is not is a torn write. The grammar is the one reader of it in the Rust crates (`prismpath_rs::reading::pyjson`),
+/// read with the options of the hook settings, which hold the bound of 900 nested values and no limit on a number,
+/// so an error means the line stops short or is not JSON at all.
 fn is_json(line: &str) -> bool {
-    let mut scanner = JsonScanner { bytes: line.as_bytes(), at: 0 };
-    let complete = scanner.value(0);
-    scanner.space();
-    complete && scanner.at == line.len()
+    pyjson::read(line, &Options::HOOK_SETTINGS).is_ok()
 }
 
 /// Writes `data` so a reader sees the old file or the new one, never a torn one: a temp file beside the
@@ -706,5 +549,60 @@ impl<'journal> DurableAckReceiver<'journal> {
         }
         let dropped = self.journal.ack(root, seq)?;
         Ok(AckResponse { accepted: true, reason: "ok".to_string(), dropped })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_json;
+
+    /// Each line with the answer `json.loads` of Python 3.12 gives for it, read there when this was written: it
+    /// raises for a line that stops short or is not JSON, and reads `NaN`, `Infinity`, numbers of any size, a repeated
+    /// key and a lone surrogate escape.
+    #[test]
+    fn a_line_is_json_where_python_reads_it() {
+        let cases: Vec<(String, bool)> = vec![
+        ("{}".to_string(), true),
+        ("[]".to_string(), true),
+        ("{\"a\":1}".to_string(), true),
+        ("{\"a\":1,\"a\":2}".to_string(), true),
+        (" [1, 2.5e3, -0, NaN, Infinity, -Infinity] ".to_string(), true),
+        ("\"x\\ud800y\"".to_string(), true),
+        ("\"\\u12g4\"".to_string(), false),
+        ("\"a\tb\"".to_string(), false),
+        ("\"a\\qb\"".to_string(), false),
+        ("[1,]".to_string(), false),
+        ("{\"a\":}".to_string(), false),
+        ("{\"a\" 1}".to_string(), false),
+        ("01".to_string(), false),
+        ("1.".to_string(), false),
+        ("-".to_string(), false),
+        (".5".to_string(), false),
+        ("1e".to_string(), false),
+        ("nul".to_string(), false),
+        ("true".to_string(), true),
+        ("tru".to_string(), false),
+        ("{\"a\":1".to_string(), false),
+        ("[1,2".to_string(), false),
+        ("\"abc".to_string(), false),
+        ("\u{feff}{}".to_string(), false),
+        ("{} {}".to_string(), false),
+        ("[1e400, 123456789012345678901234567890]".to_string(), true),
+        ("-NaN".to_string(), false),
+        ("-Infinity".to_string(), true),
+        ("+1".to_string(), false),
+        ("{\"a\":[{\"b\":null}]}".to_string(), true),
+        ("".to_string(), false),
+        (" ".to_string(), false),
+        ("\\".to_string(), false),
+        ("{,}".to_string(), false),
+        ("[,1]".to_string(), false),
+        ("[".repeat(900) + &"]".repeat(900), true),
+        ("[".repeat(901) + &"]".repeat(901), true),
+        ("1   ".to_string(), true),
+        ];
+        for (line, python_reads) in cases {
+            assert_eq!(is_json(&line), python_reads, "{line:?}");
+        }
     }
 }

@@ -7,7 +7,9 @@
 mod common;
 
 use common::{corpus, fresh_dir, pack_path, stage};
-use prismpath_hotswap_rs::host::{AuditLog, HostError, PolicyHost};
+use prismpath_hotswap_rs::host::{open_audit, PolicyHost};
+use prismpath_hotswap_rs::host_audit::HostAudit;
+use prismpath_hotswap_rs::host_io::HostError;
 use prismpath_hotswap_rs::*;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -70,7 +72,7 @@ fn a_log_line_with_no_canonical_form_is_a_skipped_line() {
     for (line, offender) in [("NaN", 2usize), ("[Infinity]", 2), ("{\"x\": \"\\ud800\"}", 2), ("{\"x\": 1e400}", 2), ("{\"x\": -Infinity}", 2)] {
         let intact = std::fs::read_to_string(&log).unwrap().lines().next().unwrap().to_string() + "\n";
         std::fs::write(&log, format!("{intact}{line}\n")).unwrap();
-        let reopened = AuditLog::open(&log).unwrap();
+        let reopened = open_audit(&log).unwrap();
         assert_eq!(reopened.skipped(), vec![offender], "{line}");
         assert!(!reopened.verify_log(), "{line}: a log with a line that is not an event does not verify");
         assert!(!reopened.verify_persisted().unwrap(), "{line}");
@@ -84,7 +86,7 @@ fn an_event_with_no_canonical_form_is_refused_and_the_log_is_unchanged() {
     let setup = Setup::new("corner_event");
     let log_path = format!("{}/events.log", setup.state());
     std::fs::create_dir_all(setup.state()).unwrap();
-    let log = AuditLog::open(&log_path).unwrap();
+    let log = open_audit(&log_path).unwrap();
     log.append("t", "ok", vec![("n", json!(1))]).unwrap();
     let overflow: Value = serde_json::from_str("1e400").unwrap();
     let refused = log.append("t", "bad", vec![("v", overflow)]).unwrap_err();
@@ -182,7 +184,7 @@ fn the_system_clock_stamps_events_and_policies() {
 }
 
 fn iso_from_epoch_for_test(secs: u64) -> String {
-    prismpath_hotswap_rs::host::iso_from_epoch(secs)
+    prismpath_hotswap_rs::host_audit::iso_from_epoch(secs)
 }
 
 /// The lock: threads swapping through one host never interleave a commit. Every accepted swap's files

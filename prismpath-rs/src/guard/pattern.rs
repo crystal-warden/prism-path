@@ -10,7 +10,7 @@
 //! which is the fail closed side.
 
 use super::pattern_syntax;
-use super::unicode as unicode_rules;
+use crate::unicode as unicode_rules;
 
 /// A pattern that cannot be compiled: invalid in Python, or valid there and not implemented here.
 #[derive(Debug, Clone, PartialEq, Eq)]

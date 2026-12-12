@@ -8,7 +8,7 @@
 use prismpath_rs::guard::normalize::normalize;
 use prismpath_rs::guard::pattern::{Flags, Pattern, Search};
 use prismpath_rs::guard::policy::{compose, parse_policy};
-use prismpath_rs::guard::unicode::{is_space, is_word};
+use prismpath_rs::unicode::{is_space, is_word};
 use prismpath_rs::py_trim;
 
 fn compile(source: &str) -> Pattern {

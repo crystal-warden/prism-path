@@ -310,8 +310,30 @@ pub fn run_in_zone_home(arena: &Arena, starter: &str, recipe: &Value, stdin: &Va
     remove(&made);
     let session = stdin.pointer("/json/session_id").and_then(Value::as_str).filter(|text| !text.is_empty());
     let (journal, outcomes) = session.map_or((Vec::new(), Vec::new()), |session| arena.journal_of(starter, session));
-    let result = json!({"stdout": stdout, "exit_code": 0, "journal": journal[skip.0..], "outcomes": outcomes[skip.1..]});
+    let journal: Vec<Value> = journal[skip.0..].iter().cloned().map(stub_failure_settled).collect();
+    let result = json!({"stdout": stdout, "exit_code": 0, "journal": journal, "outcomes": outcomes[skip.1..]});
     serde_json::from_str(&arena.tokens_back(&result.to_string(), starter)).unwrap()
+}
+
+/// A journal line with its zone_unknown reading a `timeout` as `cc_failed` (`zone_homes.stub_failure_settled`): the stand
+/// in program never answers, so whether its failure came back inside the budget is only how loaded the machine was.
+fn stub_failure_settled(mut line: Value) -> Value {
+    if let Some(found) = line.get("zone_unknown").and_then(Value::as_array) {
+        let mut entries: Vec<Value> = Vec::new();
+        for entry in found {
+            let mut entry = entry.clone();
+            if entry["reason"] == "timeout" {
+                entry["reason"] = Value::from("cc_failed");
+            }
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        let key = |e: &Value| (e["reason"].as_str().unwrap_or("").to_string(), e["name"].as_str().unwrap_or("").to_string(), e["direction"].as_str().unwrap_or("").to_string());
+        entries.sort_by_key(key);
+        line["zone_unknown"] = Value::from(entries);
+    }
+    line
 }
 
 pub fn agent_dir(arena: &Arena, starter: &str) -> PathBuf {

@@ -31,6 +31,7 @@ class SandboxResult:
     stderr: bytes
     timed_out: bool = False
     backend: str = "bwrap"
+    limit_method: str = "rlimit"        # how the process limit was held: cgroup, systemd-scope or rlimit (prismpath/agent/process_limit.py)
 
 
 @runtime_checkable

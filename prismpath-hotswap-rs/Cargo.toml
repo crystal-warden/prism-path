@@ -2,8 +2,8 @@
 name = "prismpath-hotswap-rs"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
-description = "Native port of the PrismPath secure policy hot-swap: Ed25519-signed packs, envelope-bounded image validation, and the atomic, audited PolicyHost — cross-verified against the Python reference (a pack signed on either runtime verifies on the other)."
+rust-version = "1.97"
+description = "The Rust implementation of the PrismPath enforcement side: the secure policy hot swap, the distribution enforcement point, the agent hook and its sandbox, and the proxies, held to the Python reference by shared corpora."
 license = "Apache-2.0"
 
 [dependencies]
@@ -12,12 +12,15 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 rand = "0.8"
 sha2 = "0.10"
 hex = "0.4"
+# ECDSA P-256 verification only: an agent's request signature and the X.509 chain of a workload identity (the gateway).
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa", "std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 
-# The OS sandbox bindings (src/sandbox) call the Landlock, seccomp and process syscalls directly. libc was already in
-# the lockfile through rand, so this adds no crate to the build, only a direct use of one it held.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The OS sandbox bindings (src/sandbox) call the Landlock, seccomp and process syscalls directly, and the gateway opens
+# files with `O_NOFOLLOW`, whose value differs by architecture. libc was already in the lockfile through rand, so this
+# adds no crate to the build, only a direct use of one it held.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 # The Python parser the Context Cloud adapter reads an edit with (docs/design/rust-lockfiles.md). It is the Python 3.12
 # grammar as a library, pure Rust, with a stable release. ruff_python_parser is an internal Ruff crate whose releases
@@ -32,8 +35,13 @@ dev-hatches = []
 # dev-dependency on this crate below.
 test-support = []
 
-# The behavioural sandbox test is its own program, since the sandbox runner it starts is that same binary run with
-# `--sandbox-runner`, and a libtest harness would print its header on the runner's standard output.
+# The per call sandbox runner program, installed beside `prismpath-agent-hook`, which names it by default. It needs no
+# interpreter at run time. Linux only: elsewhere it says so and exits 126, so nothing is run unsandboxed.
+[[bin]]
+name = "prismpath-sandbox-run"
+path = "src/bin/prismpath-sandbox-run.rs"
+
+# The behavioural sandbox test is its own program, so its cases print in libtest's words with no libtest header.
 [[test]]
 name = "test_sandbox_cross_language"
 path = "tests/test_sandbox_cross_language.rs"

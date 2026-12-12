@@ -28,9 +28,9 @@ start: classify
 
 def _run(flow_path, sample_path, *extra):
     return subprocess.run(
-        [sys.executable, str(_ADAPTER / "preflight.py"), str(flow_path), str(sample_path),
+        [sys.executable, "-m", "prismpath.telemetry.preflight", str(flow_path), str(sample_path),
          *extra],
-        capture_output=True, text=True)
+        capture_output=True, text=True, cwd=_ADAPTER.parents[1])
 
 
 def _setup(tmp_path, events):

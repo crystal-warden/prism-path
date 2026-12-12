@@ -720,7 +720,7 @@ def controls_cases() -> List[Dict[str, Any]]:
     other = {"kind": "file", "path": "markers/other.json", "text": "{}"}
     junk = [{"kind": "file", "path": "markers/%s.1.x.json" % ("0" * 24), "text": "{}"}, other]
     out.append(ctl_case("sweep skips other workspaces", placeholders + [marker("dead", swept[:2], [])] + junk, "sweep"))
-    for index, text in enumerate(["", "not json", "[]", '{"pid": 1.5e3, "files": [], "dirs": []}', '{"files": [], "dirs": []}', '{"pid": "2147483000", "files": ["{root}/ws/.mcp.json"], "dirs": []}',
+    for index, text in enumerate(["", "not json", "[]", '{"pid": 1.5e7, "files": [], "dirs": []}', '{"files": [], "dirs": []}', '{"pid": "2147483000", "files": ["{root}/ws/.mcp.json"], "dirs": []}',
                                   '{"pid": 2147483000, "files": "x", "dirs": []}', '{"pid": 2147483000, "files": [3], "dirs": []}', '{"pid": null, "files": [], "dirs": []}', '{"pid": true, "files": [], "dirs": []}',
                                   '{"pid": 2147483000, "files": ["{root}/ws/.mcp.json"]}', '{"pid": 2147483000, "files": ["{root}/ws/.mcp.json"], "dirs": []}']):
         out.append(ctl_case(f"sweep reads a marker that is {index}", placeholders + [marker("odd", [], [], text=text)], "sweep"))

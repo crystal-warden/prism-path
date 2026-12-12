@@ -9,21 +9,22 @@
 //! `profile_for` the function that does it. The cache the Python hook keeps beside the recorded policy is read and
 //! written the same way, so either runtime reuses the other's entries.
 
+use crate::run_extras::valid_tool_use_id;
 use super::bwrap;
 use super::profile::{join, Profile};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
+use crate::sha256_hex;
 use std::path::{Path, PathBuf};
 
 pub const PROFILES_DIR: &str = "profiles";
-pub const SANDBOX_CAUSE: &str = "agent:sandbox-unavailable";
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 pub const MAX_TIMEOUT_SECONDS: u64 = 600;
 /// The compiler version of `prismpath/agent/profile.py`, which this port does not run. A cache entry names the version
 /// that compiled it, so an entry from an older compiler is never used.
 pub const COMPILER_VERSION: u64 = 1;
 
-/// The call was allowed but cannot be run inside the sandbox; the hook denies it with cause `agent:sandbox-unavailable`.
+/// The call was allowed but cannot be run inside the sandbox; the hook denies it with `agent::answer::SANDBOX_ERROR`,
+/// the one declaration of that cause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRefused(pub String);
 
@@ -52,18 +53,32 @@ pub struct Nested {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observe {
     /// The run directory is reachable, so the runner records it.
-    Run { run_dir: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String },
+    Run { run_dir: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String, tool_use_id: Option<String> },
     /// Nested: the run directory is outside, so the decider records it.
-    Socket { socket: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String },
+    Socket { socket: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String, tool_use_id: Option<String> },
 }
 
 impl Observe {
     fn arguments(&self) -> Vec<String> {
-        let (first_flag, first, session, receipt, image, profile) = match self {
-            Observe::Run { run_dir, session, receipt, image_sha256, profile_sha256 } => ("--observe-run", run_dir, session, receipt, image_sha256, profile_sha256),
-            Observe::Socket { socket, session, receipt, image_sha256, profile_sha256 } => ("--observe-socket", socket, session, receipt, image_sha256, profile_sha256),
+        let (first_flag, first, session, receipt, image, profile, tool_use_id) = match self {
+            Observe::Run { run_dir, session, receipt, image_sha256, profile_sha256, tool_use_id } => ("--observe-run", run_dir, session, receipt, image_sha256, profile_sha256, tool_use_id),
+            Observe::Socket { socket, session, receipt, image_sha256, profile_sha256, tool_use_id } => ("--observe-socket", socket, session, receipt, image_sha256, profile_sha256, tool_use_id),
         };
-        [first_flag, first, "--observe-session", session, "--observe-receipt", &receipt.to_string(), "--observe-image", image, "--observe-profile", profile].iter().map(|word| word.to_string()).collect()
+        let mut words: Vec<String> = [first_flag, first, "--observe-session", session, "--observe-receipt", &receipt.to_string(), "--observe-image", image, "--observe-profile", profile].iter().map(|word| word.to_string()).collect();
+        // the id Claude Code gave the call, which the runner reports back as its own account of which call it ran
+        if let Some(id) = tool_use_id {
+            words.extend(["--observe-tool-use-id".to_string(), id.clone()]);
+        }
+        words
+    }
+
+    /// The same record with the id of the call it is for.
+    fn naming(&self, call_id: Option<String>) -> Observe {
+        let mut named = self.clone();
+        match &mut named {
+            Observe::Run { tool_use_id, .. } | Observe::Socket { tool_use_id, .. } => *tool_use_id = call_id,
+        }
+        named
     }
 }
 
@@ -170,7 +185,9 @@ fn write_python_string(text: &str, out: &mut String) {
 /// The one argument list of a rewritten command, ready to be quoted: what `rewrite_command` joins.
 #[allow(clippy::too_many_arguments)]
 pub fn rewrite_command(command: &str, workspace: &str, cwd: &str, profile: &Profile, python: &str, runner: &str, timeout_s: Option<u64>, observe: Option<&Observe>, backend: Option<&str>, control_paths: &[String], held: &[String]) -> String {
-    let mut parts: Vec<String> = vec![python.to_string(), "-I".to_string(), runner.to_string(), "--workspace".to_string(), workspace.to_string(), "--cwd".to_string(), cwd.to_string(), "--profile".to_string(), python_json(&profile.to_object())];
+    // an empty `python` names a runner that is a program of its own (`prismpath-sandbox-run`), run with no interpreter
+    let mut parts: Vec<String> = if python.is_empty() { vec![runner.to_string()] } else { vec![python.to_string(), "-I".to_string(), runner.to_string()] };
+    parts.extend(["--workspace".to_string(), workspace.to_string(), "--cwd".to_string(), cwd.to_string(), "--profile".to_string(), python_json(&profile.to_object())]);
     if let Some(seconds) = timeout_s {
         parts.extend(["--timeout".to_string(), seconds.to_string()]);
     }
@@ -207,13 +224,11 @@ pub fn sandbox_input(hook_input: &Value, workspace: &str, profile: &Profile, opt
     let command = tool_input.get("command").and_then(Value::as_str).ok_or_else(no_command)?;
     let cwd = hook_input.get("cwd").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(workspace);
     let mut out = tool_input.clone();
-    let rewritten = rewrite_command(command, workspace, cwd, profile, options.python, options.runner, Some(call_timeout_seconds(tool_input)), options.observe, options.backend, options.control_paths, options.held);
+    let call_id = hook_input.get("tool_use_id").filter(|id| valid_tool_use_id(id)).and_then(Value::as_str).map(str::to_string);
+    let observe = options.observe.map(|observe| observe.naming(call_id));
+    let rewritten = rewrite_command(command, workspace, cwd, profile, options.python, options.runner, Some(call_timeout_seconds(tool_input)), observe.as_ref(), options.backend, options.control_paths, options.held);
     out.insert("command".to_string(), Value::String(rewritten));
     Ok(Value::Object(out))
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
 }
 
 /// What ties a cached profile to the policy image it was compiled from and to the compiler that compiled it.

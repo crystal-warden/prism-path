@@ -347,7 +347,7 @@ class Broker:
         return None
 
     def record(self, decision) -> Dict[str, Any]:
-        from prismpath.ledgers.run_store import broker_record
+        from prismpath.ledgers.run_extras_shapes import broker_record
         self.values, self.refused = {}, "policy"
         if getattr(decision, "kind", None) == "allow":
             self.refused = self._attach()

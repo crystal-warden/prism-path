@@ -9,6 +9,7 @@
 //! members, each trust store from its document, and each container the Python writer sealed with the
 //! fixed test keys is sealed again by Rust to the same bytes.
 
+use prismpath_hotswap_rs::host::HostAudit;
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_hotswap_rs::dist::envelope::{self as env, Entry};
 use prismpath_hotswap_rs::dist::trust::TrustStore;
@@ -20,7 +21,7 @@ use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
 /// The names the corpus generator's test keys are made from (`gen_distribution_corpus.test_key`).
-const KEY_NAMES: [&str; 6] = ["A", "B", "R", "Q", "U", "X"];
+const KEY_NAMES: [&str; 8] = ["A", "B", "C", "D", "R", "Q", "U", "X"];
 
 fn corpus() -> &'static Value {
     static CORPUS: OnceLock<Value> = OnceLock::new();
@@ -292,6 +293,44 @@ rust_cases! {
     case_310_egress_hosts_naming_source_sha256 => "310_egress_hosts_naming_source_sha256",
     /// case_310: E11, V4, a member of the wrong form.
     case_310_manifest_sha256_not_a_hash => "310_manifest_sha256_not_a_hash",
+    /// case_323: 9.4, V11, a gateway's `policy.core` names only the classes its reading gives.
+    case_323_gateway_names_the_classes_its_reading_gives => "323_gateway_names_the_classes_its_reading_gives",
+    /// case_323: 9.4, V11, a method class the reading never gives is `policy:out-of-domain`.
+    case_323_gateway_names_a_method_class_its_reading_never_gives => "323_gateway_names_a_method_class_its_reading_never_gives",
+    /// case_323: 9.4, V11, a field the reading does not have is `policy:out-of-domain`.
+    case_323_gateway_reads_a_field_its_reading_does_not_have => "323_gateway_reads_a_field_its_reading_does_not_have",
+    /// case_371: S4, two of three authority keys and all three meet a threshold of 2.
+    case_371_two_of_three => "371_two_of_three",
+    /// case_371: S4.
+    case_371_three_of_three => "371_three_of_three",
+    /// case_372: S4, S5, one signature short of the threshold, and an unknown key alone.
+    case_372_one_of_three => "372_one_of_three",
+    /// case_372: S5, no counting signature keeps its older cause.
+    case_372_an_unknown_key_alone => "372_an_unknown_key_alone",
+    /// case_373: S2, S4, a key that signs twice is refused before any signature is read.
+    case_373_a_key_signing_twice => "373_a_key_signing_twice",
+    /// case_374: S3, S4, an unknown key does not count.
+    case_374_one_held_key_and_one_unknown => "374_one_held_key_and_one_unknown",
+    /// case_374: S3, S4, and does not refuse an envelope that reaches the threshold without it.
+    case_374_two_held_keys_and_one_unknown => "374_two_held_keys_and_one_unknown",
+    /// case_375: S3, S4, a bad extra signature does not refuse an envelope that reaches the threshold.
+    case_375_two_good_and_one_bad => "375_two_good_and_one_bad",
+    /// case_375: S3, S4, and does not count toward it.
+    case_375_one_good_and_one_bad => "375_one_good_and_one_bad",
+    /// case_376: O2, O5, a rotation that sets the threshold, signed by the old keys' threshold and by the new store's.
+    case_376_raising_to_three_signed_by_two_and_the_new_key => "376_raising_to_three_signed_by_two_and_the_new_key",
+    /// case_376: O2, one old signature is under the old threshold.
+    case_376_raising_to_three_with_one_old_signature => "376_raising_to_three_with_one_old_signature",
+    /// case_376: O2, the new key does not sign.
+    case_376_raising_to_three_without_the_new_key => "376_raising_to_three_without_the_new_key",
+    /// case_376: O5, the keys the rotation leaves do not sign the threshold it sets.
+    case_376_raising_to_four_signed_three_times => "376_raising_to_four_signed_three_times",
+    /// case_376: O5, a threshold above four does not read.
+    case_376_raising_to_five => "376_raising_to_five",
+    /// case_376: S4, S5, a release under the store the rotation leaves.
+    case_376_a_release_by_two_after_raising_to_three => "376_a_release_by_two_after_raising_to_three",
+    /// case_376: S4, S5.
+    case_376_a_release_by_three_after_raising_to_three => "376_a_release_by_three_after_raising_to_three",
 }
 
 #[test]
@@ -303,13 +342,13 @@ fn every_case_the_corpus_runs_on_rust_has_its_test() {
     assert_eq!(named, rust);
 }
 
-/// case_104: I1, Rust's part. Every corpus case on the host kind replays to the verdict Python recorded.
+/// case_104: I1, Rust's part. Every corpus case on the host kind and the gateway kind replays to the verdict Python recorded.
 #[test]
 fn every_case_on_a_kind_rust_has_built_decides_as_python_did() {
     // the host cases that run on Python alone included: one verifier answers alike everywhere it runs. The
-    // mesh cases are the C core's, a kind this crate has not built.
+    // mesh cases are the C core's, and the agent cases Python's, kinds this crate has not built.
     let mut decided = 0;
-    for case in cases().iter().filter(|case| case["pep"]["kind"] == "host") {
+    for case in cases().iter().filter(|case| matches!(case["pep"]["kind"].as_str(), Some("host" | "gateway"))) {
         assert_eq!(decide(case), case["expect"], "{}", case["name"]);
         decided += 1;
     }
@@ -593,7 +632,8 @@ fn floor_voice_cases() -> &'static [Value] {
 
 fn replay_floor_voice_entry(entry: &Value) -> Value {
     use prismpath_hotswap_rs::dist::floor::Request;
-    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    use prismpath_hotswap_rs::host_adapter::HostAdapter;
+    use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
     use prismpath_hotswap_rs::dist::state_record;
     use prismpath_hotswap_rs::host::PolicyHost;
     use std::cell::Cell;
@@ -742,7 +782,7 @@ struct CorpusFailures {
 /// The host adapter of `reconcile_corpus.CorpusHostAdapter`: its install, withdrawal and reset fail while the
 /// switches say so.
 struct CorpusResetAdapter {
-    inner: prismpath_hotswap_rs::dist::pep::HostAdapter,
+    inner: prismpath_hotswap_rs::host_adapter::HostAdapter,
     failing: CorpusFailures,
 }
 
@@ -791,7 +831,8 @@ type CorpusPep = prismpath_hotswap_rs::dist::pep::Pep<CorpusResetAdapter>;
 
 /// A host PEP over `dir`, opened as a start opens it (`reconcile_corpus.open_host_pep`).
 fn open_corpus_host_pep(dir: &std::path::Path, layout: &[u8], failing: &CorpusFailures, now: &std::rc::Rc<std::cell::Cell<i64>>) -> CorpusPep {
-    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    use prismpath_hotswap_rs::host_adapter::HostAdapter;
+    use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
     use prismpath_hotswap_rs::host::PolicyHost;
     let qualification = json!({
         "caps": {"max_atoms": 2048, "max_edges": 1024, "max_nodes": 512, "max_prog_words": 4096, "max_stack": 64, "max_steps": 64},

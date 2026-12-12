@@ -36,8 +36,14 @@ other new dependency. `tests/fixtures/sandbox.json` freezes the pure data (the s
 tree, every bubblewrap line, the rewritten commands), and `tests/test_sandbox_cross_language.rs` runs the same commands
 over the same trees under the Python runner and the Rust one and compares the disk, the output and the exit status. It
 needs Landlock for its Landlock legs (`PRISMPATH_REQUIRE_LANDLOCK=1` makes a missing one a failure) and skips the
-bubblewrap legs where the host forbids user namespaces. The control path lists are not here, so a caller passes the
-control paths it found. The profile compiler and the zone hold plan are in `agent::profile` and `agent::zone_hold`.
+bubblewrap legs where the host forbids user namespaces. The runner is also the program `prismpath-sandbox-run`
+(`src/bin`), which needs no interpreter. It finds the workspace's control paths itself (`prismpath_rs::reading::controls`),
+reads `--zone-hold`, lists the names that appeared while the command ran (`appeared.rs`) and records the observation the
+receipt binds (`observe.rs`, to the run directory, or over the decider's socket when nested). Install it beside
+`prismpath-agent-hook`, which names it by default; the two variables `PRISMPATH_SANDBOX_PYTHON` and
+`PRISMPATH_SANDBOX_RUNNER` still name Python's runner instead. `tests/test_sandbox_runner_cross_language.rs` has the Rust
+hook rewrite one command and runs it under each runner over the same tree, comparing the disk, the output, the exit
+status and the observation, and has Python seal and verify what the Rust runner recorded. The profile compiler and the zone hold plan are in `agent::profile` and `agent::zone_hold`.
 
 ## The proxies of `agent run` (Linux only)
 
@@ -58,8 +64,11 @@ input, workspace and agent home it gives the same standard output, exit code, jo
 also verifies a home's recorded policy manifest and its signed floor, and the older attestation form (`tests/test_hook_homes.rs`) and the home of a stream follower with its action floor (`tests/test_hook_followers.rs`), and denies anything it does not read. It reads the home's signed zone file (`agent::zones`) and holds the protected files and the index directory it names, and, on Linux, runs the Context Cloud adapter (`agent::contextcloud`) as Python does, as a subprocess of the `contextcloud` program over an index it reads itself. It reads an edit that changes the source of a file that defines no protected code as Python does, from the syntax trees of the old and the new text (`agent::contextcloud::editreach`, over `pyast`, which builds Python 3.12 trees with `rustpython-parser`), and checks a contract in the zone document the same way. `tests/test_edit_reader.rs` replays a frozen corpus of edits with what Python reads of each, and `tests/test_contextcloud_adapter_cross_language.rs` holds the adapter to Python's over the same worlds. On Linux an allowed shell
 command, or one the person approves, is rewritten to run in the per call sandbox the policy compiles to (`agent::profile`
 walks the policy's reading domain to the profile, `agent::zone_hold` plans the protected files the runner holds read
-only, `agent::rewrite` makes `updatedInput`), under the interpreter and runner named in `PRISMPATH_SANDBOX_PYTHON` and
-`PRISMPATH_SANDBOX_RUNNER`. `tests/fixtures/profile.json` and `tests/fixtures/zone_hold.json` freeze the compile and the
+only, `agent::rewrite` makes `updatedInput`), under `prismpath-sandbox-run` found beside the hook, or under the interpreter and
+runner named in `PRISMPATH_SANDBOX_PYTHON` and `PRISMPATH_SANDBOX_RUNNER`. Whoever sets the hook's environment would choose the
+program that confines the command, so each of those two must be an absolute path to a regular file that neither the group nor
+others can write. Any other value, or only one of the two, refuses a shell command that would run, with cause 129 and the reason
+(`Runner::from_environment`, `tests/test_hook_io_binary.rs`). `tests/fixtures/profile.json` and `tests/fixtures/zone_hold.json` freeze the compile and the
 hold, `tests/fixtures/zones.json` freezes the zone file reader, and `tests/test_hook_sandbox_cross_language.rs` and
 `tests/test_hook_zones_cross_language.rs` have the Python hook and this one decide the same calls and compare
 the answers whole. Each thing it does not read is a row of the root `DIVERGENCES.md`.
@@ -153,7 +162,7 @@ not yet produce root statements; see the changelog.
 `prismpath.ledgers.core_evidence`. `core_image::Policy::new(image, domain)` loads an image under the reading domain of
 a target kind (`core_image::ReadingDomain`, the kind supplies its own) and `decide` gives each reading's decision, as
 `prismpath.kernel.decision.Policy` does. `core_image::domain` is the walk over a policy's reading domain by classes of
-values, and `core_image::evidence` produces and verifies a run of decisions as signed evidence. `tests/test_core_image.rs`
+values, and `core_evidence` produces and verifies a run of decisions as signed evidence. `tests/test_core_image.rs`
 holds the library to the Python reference by `core_image.json`.
 
 ## Policy distribution

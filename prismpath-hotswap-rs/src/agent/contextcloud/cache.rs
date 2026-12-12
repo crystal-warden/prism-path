@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use super::answer::{clean_disagreement, Answer, Direction};
+use crate::sha256_hex;
 use super::{MAX_ENGINES, MIN_WIDENING_RULES};
 
 pub const CACHE_FILE: &str = "zones-cache.json";
@@ -22,21 +22,13 @@ const MAX_ENTRIES: usize = 5000;
 const ENTRY_KEYS: [&str; 6] = ["certainty", "agreement", "disagreement", "disagreements", "unknown_calls", "info"];
 const INFO_KEYS: [&str; 10] = ["reason", "files", "unknown_named", "unknown_unnamed", "value_calls_in_reach", "unknown_call_names", "absorbed", "rules", "digest", "contracts_used"];
 
-pub fn sha256_hex(text: &str) -> String {
-    sha256_bytes(text.as_bytes())
-}
-
-pub fn sha256_bytes(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
 /// The key of one question: the index version, the zone document, the direction, the function and the contract handed.
 pub fn key(signature: &str, zones_sha: &str, direction: Direction, name: &str, contract: &str) -> String {
     let mut parts = vec![signature.to_string(), zones_sha.to_string(), direction.name().to_string(), name.to_string()];
     if !contract.is_empty() {
-        parts.push(sha256_hex(contract));
+        parts.push(sha256_hex(contract.as_bytes()));
     }
-    sha256_hex(&parts.join("|"))
+    sha256_hex(parts.join("|").as_bytes())
 }
 
 /// The whole cache file, `{}` when it cannot be read.

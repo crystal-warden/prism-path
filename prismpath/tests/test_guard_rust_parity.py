@@ -109,12 +109,12 @@ def test_the_corpus_keeps_the_hard_cases():
 @pytest.mark.cross_language
 @OTHER_UNICODE
 def test_the_unicode_tables_are_what_the_generator_writes_now():
-    from prismpath.portable import gen_guard_tables_rs
-    files = gen_guard_tables_rs.build_files()
-    directory = repo_file("prismpath-rs/src/guard/unicode_tables")
+    from prismpath.portable import gen_unicode_rs
+    files = gen_unicode_rs.build_files()
+    directory = repo_file("prismpath-rs/src/unicode_tables")
     assert sorted(path.name for path in directory.iterdir()) == sorted(files)
     for name, text in files.items():
-        assert (directory / name).read_text(encoding="utf-8") == text, f"{name} is stale: run prismpath/portable/gen_guard_tables_rs.py and commit the result"
+        assert (directory / name).read_text(encoding="utf-8") == text, f"{name} is stale: run prismpath/portable/gen_unicode_rs.py and commit the result"
 
 
 @pytest.mark.cross_language

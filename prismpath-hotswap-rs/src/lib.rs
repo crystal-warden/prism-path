@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! prismpath-hotswap-rs — the secure policy hot-swap, natively.
+//! The Rust implementation of the PrismPath enforcement side, a second full implementation that the shared corpora hold
+//! to the Python reference. It holds the secure policy hot swap, the distribution enforcement point, the agent hook and
+//! its sandbox, the MCP and egress proxies, the gateway, the core image evaluator with its evidence, the run store and
+//! the seals.
 //!
-//! Faithful port of `prismpath/hotswap/policy_pack.py` (Authorized + Envelope-bounded gates) and
-//! `prismpath/hotswap/policy_host.py` (Attested + Audited-and-atomic host), per
-//! `docs/design/spec-secure-hotswap.md`. The `.ppt` image is a READ-ONLY input — same as the
-//! Python reference, nothing here touches the compiler or the image bytes, so certified hashes
-//! stay exactly what the FPGA/eBPF evidence rows cite.
+//! The hot swap is the port of `prismpath/hotswap/policy_pack.py` (the authorized and envelope bounded gates) and
+//! `prismpath/hotswap/policy_host.py` (the attested, audited and atomic host), per `docs/design/spec-secure-hotswap.md`.
+//! The `.ppt` image is a read only input, as in the Python reference: nothing here touches the compiler or the image
+//! bytes, so certified hashes stay what the FPGA and eBPF evidence rows cite.
 //!
 //! Cross-language contract (gated in `tests/`): a manifest or envelope is a canon/2 document that
 //! names its encoding, and its signature is Ed25519 over the canon/2 domain and its canon/2 bytes
@@ -15,31 +17,59 @@
 //! `manifest:bad-format`. Every refusal uses the same stable reason strings
 //! the Python tests and audit rows pin.
 //!
-//! Key files: public keys are raw 32-byte Ed25519 (both runtimes read them); private keys here
-//! are raw 32-byte seeds written 0600 (Python's are PEM/PKCS8 — private keys are never shared
-//! across runtimes, only public keys and signatures are).
+//! Key files: a public key is a file of its 32 raw Ed25519 bytes, and a private key is an unencrypted PKCS8 PEM file
+//! written 0600, so one key file works in both runtimes (`keys`).
+//!
+//! # Layers
+//!
+//! A module imports its own layer and the layers below it, never one above. `tools/arch_guard.py` reads every
+//! `use crate::`, `crate::`, `super::` and `self::` path against the list under `rust_layers` in
+//! `tools/arch_guard.config.json`, which is where the layer of each module is declared, and fails on an upward import
+//! and on a module in no layer. From the bottom:
+//!
+//!   primitives    the crate root, `pyval`, `merkle`, `root_statement`, `keys`, `flow_authority`, the three verifiers
+//!                 (`intoto_verify`, `ots_verify`, `witness_verify`) and `host_io`, the durable file write
+//!   records       `root_signer`, `audit_log`, `host_audit`, `floor_log`, `trail`, the run store with its seal and check,
+//!                 `governor`, `deciders`, `core_image` and `agent_policy`
+//!   distribution  `dist`, with the gateway artifact definitions its kind table names (`gateway::kind`, `agents`,
+//!                 `identity`, `x509`, `base64`)
+//!   host          `host`, `host_fresh` and `host_adapter`, the host as a target of the distribution point
+//!   enforcement   `agent`, `agent_egress`, `agent_mcp`, `gateway`, `sandbox` and `core_evidence`
+//!
+//! A piece two layers need lives in the lowest layer that needs it. The power cut and the failing write the tests arm
+//! (`host_io::fault`) belong to the durable write they stand in for, and a run store that follows a stream finds its
+//! sealed release through the image port (`run_seal::CoreImage::sealed_release`), which the agent's image code fills.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use prismpath_rs::durable::{self, CanonicalError};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+
+// The crate builds on unix only: `keys`, `run_seal` and the agent use unix file modes and calls with no gate, so a
+// `cfg(unix)` on one module said something the rest of the crate did not hold. A build elsewhere stops here and says so.
+#[cfg(not(unix))]
+compile_error!("prismpath-hotswap-rs builds on unix only");
 
 #[cfg(target_os = "linux")]
 pub mod agent_egress;
 #[cfg(target_os = "linux")]
 pub mod agent_mcp;
 pub mod agent_policy;
-#[cfg(unix)]
 pub mod agent;
 pub mod audit_log;
+pub mod core_evidence;
 pub mod core_image;
+pub mod deciders;
 pub mod dist;
 pub mod floor_log;
 pub mod flow_authority;
+pub mod gateway;
 pub mod governor;
 pub mod host;
+pub mod host_adapter;
+pub mod host_audit;
 mod host_fresh;
+pub mod host_io;
 pub mod keys;
 pub mod intoto_verify;
 pub mod merkle;
@@ -107,9 +137,7 @@ pub fn write_signed_document(path: &str, doc: &Value) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|error| error.to_string())
 }
 
-pub fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
-}
+pub use prismpath_rs::merkle::sha256_hex;
 
 /// Check an Ed25519 signature given the raw 32 byte public key, the message and the raw 64 byte
 /// signature. A key or signature of any other length, a key that is not a curve point, and a
