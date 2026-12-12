@@ -167,7 +167,7 @@ def test_case_322_a_staged_release_dropped_while_its_file_cannot_be_removed_is_s
     with monkeypatch.context() as patched:
         patched.setattr(DirStore, "remove", remove)
         with pytest.raises(OSError):
-            enforcement_point.pep._drop_staged()
+            enforcement_point.pep.staging.drop_staged()
     assert enforcement_point.pep.staged is not None and "policy.core" in enforcement_point.pep.staged.held
 
 

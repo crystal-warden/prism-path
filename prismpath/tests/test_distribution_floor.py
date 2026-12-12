@@ -692,6 +692,28 @@ def test_case_194_a_signed_rate_limits_overrides_on_a_kind_with_no_escalation(tm
     assert enforcement_point.pep.decide(lambda: "release", request=ask)["basis"] == "floor"
 
 
+def test_case_377_lost_rate_counts_of_a_table_floor_start_spent(tmp_path):
+    """case_377: SI11, AF8. A `mesh` PEP whose floor has a rate of one override in 60 seconds spends it. With every
+    copy of its rate counts removed, and then damaged, the next request the release refuses is decided by the release
+    and the floor does not override again."""
+    enforcement_point = _table_enforcement_point(MeshFloor, tmp_path, "mesh", has_clock=False)
+    assert enforcement_point.send(_table_floor(enforcement_point, rate={"allows": 1, "window": 60}))[-1].event == "install-widened"
+    enforcement_point.send(_listed(enforcement_point, 1, table("cmd == 1"), table("cmd == 2"), GOOD_TABLE))
+    enforcement_point.commit(table("cmd == 1"), expires=NOW + 86400)
+    copies = sorted(tmp_path.rglob("rates.json"))
+    assert copies, "applying a rated floor writes the first book"
+    ask = {"regs": regs(cmd=3, p=3)}
+    assert enforcement_point.pep.decide(lambda: "release", request=ask)["basis"] == "floor"
+    assert enforcement_point.pep.decide(lambda: "release", request=ask)["basis"] == "release"
+    for how in ("removed", "damaged"):
+        for path in copies:
+            if how == "removed":
+                path.unlink()
+            else:
+                path.write_bytes(b"not a rate book")
+        assert enforcement_point.pep.decide(lambda: "release", request=ask)["basis"] == "release", how
+
+
 def test_case_208_a_held_pep_marks_its_receipts_apart_from_their_basis(tmp_path):
     """case_208: RC2, RC3. A held PEP writes a receipt for a request its release allows with basis `release` and the
     hold mark, and one the action floor allows with basis `floor`, the hold mark and `dist:floor-allowed`."""
@@ -1179,10 +1201,10 @@ def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_
     asked = {"regs": regs(cmd=3, p=3)}
     decided = enforcement_point.pep.decide(lambda: "release", request=asked)
     assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
-    monkeypatch.setattr(enforcement_point.pep, "_ceiling_bound", lambda: True)           # a fallback held from before the rule
+    monkeypatch.setattr(enforcement_point.pep.staging, "ceiling_bound", lambda: True)           # a fallback held from before the rule
     assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True))[-1].event \
         == "install-widened"
-    monkeypatch.delattr(enforcement_point.pep, "_ceiling_bound")
+    monkeypatch.delattr(enforcement_point.pep.staging, "ceiling_bound")
     assert enforcement_point.pep.installed.fallback is not None and not enforcement_point.pep.fallback_decides()
     decided = enforcement_point.pep.decide(lambda: "fallback", request={"regs": regs(cmd=4, p=3)})
     assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
@@ -1199,7 +1221,7 @@ def test_case_346_a_runtime_is_never_given_a_fallback_policy_with_no_ceiling(mak
     body = image(5)
     enforcement_point = _table_enforcement_point(make, tmp_path, "pep")
     with monkeypatch.context() as patched:                       # a fallback held from before the rule
-        patched.setattr(type(enforcement_point.pep), "_ceiling_bound", lambda self: True)
+        patched.setattr(type(enforcement_point.pep.staging), "ceiling_bound", lambda self: True)
         assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True))[-1].event \
             == "install-widened"
     calls = []

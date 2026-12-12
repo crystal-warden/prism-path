@@ -3,7 +3,7 @@ name = "prismpath-hotswap-rs"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.97"
-description = "Native port of the PrismPath secure policy hot-swap: Ed25519-signed packs, envelope-bounded image validation, and the atomic, audited PolicyHost — cross-verified against the Python reference (a pack signed on either runtime verifies on the other)."
+description = "The Rust implementation of the PrismPath enforcement side: the secure policy hot swap, the distribution enforcement point, the agent hook and its sandbox, and the proxies, held to the Python reference by shared corpora."
 license = "Apache-2.0"
 
 [dependencies]
@@ -22,6 +22,10 @@ serde_json = { version = "1.0", features = ["float_roundtrip"] }
 # adds no crate to the build, only a direct use of one it held.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The Python parser the Context Cloud adapter reads an edit with (docs/design/rust-lockfiles.md). It is the Python 3.12
+# grammar as a library, pure Rust, with a stable release. ruff_python_parser is an internal Ruff crate whose releases
+# need Rust 1.97 and change every week, so it is not used.
+rustpython-parser = "0.4.0"
 
 [features]
 # A dev build (docs/design/spec-policy-distribution.md, D2): the only build in which an escape hatch works.
@@ -31,8 +35,13 @@ dev-hatches = []
 # dev-dependency on this crate below.
 test-support = []
 
-# The behavioural sandbox test is its own program, since the sandbox runner it starts is that same binary run with
-# `--sandbox-runner`, and a libtest harness would print its header on the runner's standard output.
+# The per call sandbox runner program, installed beside `prismpath-agent-hook`, which names it by default. It needs no
+# interpreter at run time. Linux only: elsewhere it says so and exits 126, so nothing is run unsandboxed.
+[[bin]]
+name = "prismpath-sandbox-run"
+path = "src/bin/prismpath-sandbox-run.rs"
+
+# The behavioural sandbox test is its own program, so its cases print in libtest's words with no libtest header.
 [[test]]
 name = "test_sandbox_cross_language"
 path = "tests/test_sandbox_cross_language.rs"

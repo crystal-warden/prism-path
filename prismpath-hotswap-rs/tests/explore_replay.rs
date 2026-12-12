@@ -4,7 +4,7 @@
 //!
 //! When `PRISMPATH_EXPLORE_WIRE` and `PRISMPATH_EXPLORE_OUT` are set, replays every JSONL wire sequence on the Rust
 //! host PEP and writes one JSON result line per sequence. When `fail_event` and `fail_at` are set on a sequence,
-//! arms `install::fault::fail_write("", fail_at)` for that event and reports the resulting state and probe outcomes.
+//! arms `host_io::fault::fail_write("", fail_at)` for that event and reports the resulting state and probe outcomes.
 //! With no `PRISMPATH_EXPLORE_WIRE` it returns immediately so a plain `cargo test` is unchanged.
 
 #[path = "common/mod.rs"]
@@ -15,8 +15,10 @@ mod dist;
 mod installs;
 
 use dist::*;
-use prismpath_hotswap_rs::dist::install::{self, SetKind};
-use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, PepError, REFUSE};
+use prismpath_hotswap_rs::host_io;
+use prismpath_hotswap_rs::dist::install::SetKind;
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Pep, PepError, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, StateRecord};
 use prismpath_hotswap_rs::dist::Hex64;
 use serde_json::{json, Value};
@@ -300,9 +302,9 @@ fn replay_one(doc: &Value, idx: usize) -> Value {
         let ev_name = event["event"].as_str().unwrap();
         let armed = fail_event == Some(ev_index) && fail_at.is_some();
         if armed && cut {
-            install::fault::cut(fail_at.unwrap()); // a power cut: this write and every one after it do not take
+            host_io::fault::cut(fail_at.unwrap()); // a power cut: this write and every one after it do not take
         } else if armed {
-            install::fault::fail_write("", fail_at.unwrap());
+            host_io::fault::fail_write("", fail_at.unwrap());
         }
         let mut failed_here = false;
         for op in event["ops"].as_array().unwrap() {
@@ -317,8 +319,8 @@ fn replay_one(doc: &Value, idx: usize) -> Value {
         }
         if armed {
             // Disarm if the event made fewer writes than `fail_at`.
-            install::fault::fail_write("\0never-match", usize::MAX);
-            install::fault::restore();
+            host_io::fault::fail_write("\0never-match", usize::MAX);
+            host_io::fault::restore();
             // a start the fault ended is tried again in its own build domain, as the explorer starts again after it
             let start_dom = event["ops"].as_array().unwrap().iter()
                 .find(|op| op["op"] == "start").and_then(|op| op["dom"].as_str());

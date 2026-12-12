@@ -774,9 +774,19 @@ Normatively, as follows.
   that is absent has no value here. The grammar applies no default, a default belongs to the target that reads the
   key. The grammar reads every value key, and the sealing tool refuses each one no target carries yet (below). An agent
   home that records a manifest (below) holds `policy.max_processes` and `policy.local_model` as the process limit and
-  the local model route of `prismpath agent run`, and refuses the other values. The per call sandbox applies the
-  process limit as the user's process count at the start of the command plus `policy.max_processes`, through the
-  kernel's per user limit, so when other processes of the same user end during the command it can start that many more.
+  the local model route of `prismpath agent run`, and refuses the other values. The per call sandbox holds the
+  process limit as the most tasks the command may have at once, its own first process included, in the first of three
+  ways that works. Where the user owns a cgroup v2 subtree (under systemd, below `user@UID.service`, which the user's
+  manager delegates to the user) with the pids controller, the command runs in a new cgroup there with `pids.max` set to
+  the limit, and the cap is exact whatever else the user starts or ends. Where that subtree cannot be written but the
+  user's systemd manager can be reached, the command is started by `systemd-run --user --scope -p TasksMax=N`, which is
+  the same cap through the manager. Where neither is there, the limit is the kernel's per user `RLIMIT_NPROC`, set to
+  the user's process count at the start of the command plus `policy.max_processes`, a soft cap, since when other
+  processes of the same user end during the command it can start that many more. Bubblewrap's own two tasks are not
+  counted against the limit. The sandbox never writes a cgroup the user does not own, never turns a controller on in
+  another cgroup and never changes a unit. The observation of a command names the method that held the limit
+  (`limit_method`, one of `cgroup`, `systemd-scope` or `rlimit`), and the Python and Rust runners choose and name it the
+  same way.
 - **Context Cloud.** `policy.cc_protected` (list of names as `agent.zones` holds them: 1 to 512 characters of `[A-Za-z0-9_.:@-]`, no `/`, at most 10,000), `policy.cc_index` with `policy.cc_index_sha256`,
   `policy.cc_freshness_s` (1 and up, the oldest index a reading may use), `policy.cc_required_certainty` (`certain`
   or `likely`) and `policy.cc_engine_agreement` (1 to 64, the engines that must agree, Context Cloud's own answer counting as one). The grammar reads them. What

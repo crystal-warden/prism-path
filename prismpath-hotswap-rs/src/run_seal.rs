@@ -47,12 +47,39 @@ pub trait CoreImage {
     fn flow_of(&self, image: &[u8]) -> Option<String>;
     /// The verdict on one reading under the image.
     fn decide(&self, image: &[u8], reading: &[u8]) -> Result<Value, String>;
+    /// The sealed release or floor install statement a home that follows a stream holds for `image`, which only the
+    /// agent's image code can find, since the distribution store is read above this layer. An image code that follows
+    /// no stream holds none, so a stream home is never sealed under it and its run stays open.
+    fn sealed_release(&self, _home: &Path, _image: &[u8]) -> Option<SealedRelease> {
+        None
+    }
+}
+
+/// What attests the image of a run of a home that follows a stream: the sealed envelope, and whether it is the action
+/// floor's install statement and not a `policy.core` release.
+pub struct SealedRelease {
+    pub sealed: Vec<u8>,
+    pub install: bool,
 }
 
 fn line_of(value: &Value) -> Result<Vec<u8>, RunError> {
     let mut line = dumps(value)?;
     line.push(b'\n');
     Ok(line)
+}
+
+/// The readings of the journal lines, decoded from their hex. A reading that is not hex is refused as the
+/// run store refuses it (`RunCorrupt`), never sealed as empty bytes under the signed `cases` line. The lines
+/// were checked when read, so this is the seal's own guard and not a second reader.
+fn journal_readings(entries: &[Map<String, Value>]) -> Result<Vec<Vec<u8>>, RunError> {
+    entries
+        .iter()
+        .map(|entry| {
+            entry.get("reading").and_then(Value::as_str).and_then(crate::pyval::from_hex).ok_or_else(|| {
+                RunError::Corrupt("a journal reading does not read as a reading, so the run is not sealed".to_string())
+            })
+        })
+        .collect()
 }
 
 /// The complete lines of a sealed file, none when it is absent. A torn last line is not a line.
@@ -240,7 +267,7 @@ impl Run {
         let authority_id = sha256_hex(&authority_public);
         check_separation(Some(&instance), std::slice::from_ref(&authority_id)).map_err(error)?;
         let receipts = journal_receipt_bytes(&entries)?;
-        let readings: Vec<Vec<u8>> = entries.iter().map(|entry| entry["reading"].as_str().and_then(crate::pyval::from_hex).unwrap_or_default()).collect();
+        let readings = journal_readings(&entries)?;
         let cases = line_of(&json!({"case": self.session, "image": hex::encode(&image), "flow": image_api.flow_of(&image),
             "readings": readings.iter().map(hex::encode).collect::<Vec<_>>()}))?;
         let authority = FileKey::load(keys.join("authority.key")).map_err(key_failure)?;
@@ -290,19 +317,13 @@ impl Run {
     /// statement. A run whose image no envelope there holds stays open, since nothing the anchor signed can attest it.
     /// The witness is never asked (DIVERGENCES.md).
     fn seal_stream(&self, home: &Path, entries: &[Map<String, Value>], image: &[u8], time_us: Option<i64>, decider: &str, image_api: &dyn CoreImage) -> Result<Map<String, Value>, RunError> {
-        let (sealed, install) = match crate::agent::follower::sealed_policy_core(home, image) {
-            Some(sealed) => (sealed, false),
-            None => match crate::agent::follower::sealed_floor(home, image) {
-                Some(sealed) => (sealed, true),
-                None => {
-                    return Err(error(format!("session {}: no release the home holds names this run's image, so the run stays open", self.session)));
-                }
-            },
+        let Some(SealedRelease { sealed, install }) = image_api.sealed_release(home, image) else {
+            return Err(error(format!("session {}: no release the home holds names this run's image, so the run stays open", self.session)));
         };
         let instance = FileKey::load(home.join("instance.key")).map_err(key_failure)?;
         let anchor = std::fs::read(home.join("dist").join("anchor.json"))?;
         let receipts = journal_receipt_bytes(entries)?;
-        let readings: Vec<Vec<u8>> = entries.iter().map(|entry| entry["reading"].as_str().and_then(crate::pyval::from_hex).unwrap_or_default()).collect();
+        let readings = journal_readings(entries)?;
         let cases = line_of(&json!({"case": self.session, "image": hex::encode(image), "flow": image_api.flow_of(image),
             "readings": readings.iter().map(hex::encode).collect::<Vec<_>>()}))?;
         let images = line_of(&json!({"format": if install { INSTALL_IMAGE_FORMAT } else { RELEASE_IMAGE_FORMAT }, "case": self.session,
@@ -350,4 +371,30 @@ pub(crate) fn read_manifest(directory: &Path) -> Result<Map<String, Value>, RunE
         data.pop();
     }
     manifest_of(&data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(reading: Value) -> Map<String, Value> {
+        let mut entry = Map::new();
+        entry.insert("reading".to_string(), reading);
+        entry
+    }
+
+    #[test]
+    fn journal_readings_decode_hex_in_order() {
+        let entries = [entry(json!("0a0b")), entry(json!(""))];
+        assert_eq!(journal_readings(&entries).unwrap(), vec![vec![10u8, 11], vec![]]);
+    }
+
+    #[test]
+    fn a_reading_that_is_not_hex_is_refused_not_sealed_as_empty() {
+        for bad in [json!("zz"), json!("abc"), json!(7), Value::Null] {
+            let result = journal_readings(&[entry(json!("00")), entry(bad.clone())]);
+            assert!(matches!(result, Err(RunError::Corrupt(_))), "{bad} must be refused");
+        }
+        assert!(matches!(journal_readings(&[Map::new()]), Err(RunError::Corrupt(_))));
+    }
 }

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::pyval::is_lower_hex;
 use prismpath_rs::reading::pystr::is_space;
 
 /// The largest sequence number and integer a manifest carries (`MAX_SEQ`, `MAX_INT`).
@@ -247,10 +248,6 @@ fn time(text: &str) -> Option<i64> {
     valid.then(|| timegm(year, month, day, hour, minute, second))
 }
 
-fn is_sha256(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 fn is_stream(text: &str) -> bool {
     all_of(text, |c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._/-".contains(c), 1, 64)
 }
@@ -283,7 +280,7 @@ fn scalar(kind: Kind, text: &str) -> Option<Value> {
         Kind::Token if is_token(text) => Value::Text(text.to_string()),
         Kind::Name if is_name(text) => Value::Text(text.to_string()),
         Kind::Stream if is_stream(text) => Value::Text(text.to_string()),
-        Kind::Sha256 if is_sha256(text) => Value::Text(text.to_string()),
+        Kind::Sha256 if is_lower_hex(text, 64) => Value::Text(text.to_string()),
         Kind::Path if path(text) => Value::Text(text.to_string()),
         Kind::Time => Value::Number(time(text)?),
         Kind::YesNo if matches!(text, "yes" | "no") => Value::Flag(text == "yes"),
@@ -325,7 +322,7 @@ fn printable(character: char) -> bool {
     if character.is_ascii() {
         return (' '..='~').contains(&character);
     }
-    let shown = prismpath_rs::guard::unicode::py_repr(&character.to_string());
+    let shown = prismpath_rs::unicode::py_repr(&character.to_string());
     shown.chars().count() == 3 && shown.chars().nth(1) == Some(character)
 }
 

@@ -34,9 +34,9 @@ The owner decided these, and the rules below carry them out.
 | Where refusing is not the safe answer, the engineer who installs PrismPath signs what a target always allows, what it falls back to and what no release may allow, on any kind. Refusal stays the default | IS1 to IS12, AF1 to AF10, FB1 to FB9, CL1 to CL7, OP1 to OP3, RC1 to RC4, H11 to H13, P4 |
 
 Out of scope. A PEP that has been compromised can lie in its state record, because the record says what
-the PEP claims. Hardware attestation would say more and is not designed here. A signature threshold above
-one is not in this version for the authority, though the format carries up to four signatures (S2) so it
-can be added without a new format. The install role has a threshold of its own (IS2).
+the PEP claims. Hardware attestation would say more and is not designed here. An authority
+threshold above one is in this version (S4, O5) and needs no new format, since the container already carries up
+to four signatures (S2). The install role has a threshold of its own (IS2).
 
 Stated limits. An authority key in the wrong hands can sign a `seq` so high that the stream cannot
 advance. TUF calls this a fast forward attack (TUF section 1.5.2) and recovers by having root rotate the
@@ -281,13 +281,21 @@ in the trust store or in the install record, that key is neither revoked nor ret
 verifies. A key id is a hint for finding
 the key and decides nothing by itself. An entry that does not count is skipped, as DSSE skips it.
 
-**S4.** An envelope is signed when the number of counting entries is at least the trust store's
-threshold. The threshold is 1 in this version for the role `authority`. The role `install` has its own
-(IS2), and one operator signature is enough for an answer (OP1).
+**S4.** An envelope is signed when the number of distinct keys with a counting entry is at least the trust
+store's threshold. For the role `authority` the threshold is 1, or 2 up to the number of authority keys the store
+holds that are neither retired nor revoked, and never above 4, the most signatures one envelope carries (S2). The
+anchor sets it when the PEP is provisioned (P2) and a rotation may change it (O5). A threshold of 1 is what every
+store held before, and it decides every envelope as it did. An entry by a key the store does not hold, by a
+retired or revoked key, or whose signature does not verify does not count, and it does not refuse an envelope
+that still reaches the threshold without it. A key id never repeats in a sealed envelope (S2), so no key counts
+twice, and an envelope that repeats one is `dist:bad-format` before any signature is read. The role `install` has
+its own threshold (IS2), and one operator signature is enough for an answer (OP1).
 
 **S5.** An envelope that is not signed is refused with one cause, the first of these that applies.
-`sig:revoked-key` when an entry verifies under a revoked or retired key. `sig:invalid` when an entry
-names a key the store holds and does not verify. `dist:unknown-key` otherwise.
+`dist:below-threshold` when the threshold is 2 or more and at least one entry counts, but fewer than the
+threshold. `sig:revoked-key` when an entry verifies under a revoked or retired key. `sig:invalid` when an entry
+names a key the store holds and does not verify. `dist:unknown-key` otherwise. A threshold of 1 never gives the
+first, since one counting entry signs the envelope.
 
 **S6.** The signature block is not signed. Adding, removing or reordering entries never changes the
 envelope id and never makes an unsigned envelope signed.
@@ -519,7 +527,7 @@ floor past them in the same list (R4). It cannot see a list drop a key it does n
 rotation adds, so it checks no signature by one (O2) and has no bound of K5 to reach, and a rotation that retires
 its key leaves it with no key that counts until it is provisioned again (section 14). It holds no controller key, so
 a `trust.controller` moves its trust sequence and nothing more, and it takes no controller statement (H9). Its
-expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It has no rollback and no Facet body (H5). Its scanner reads canonical
+expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It keeps one authority key, so it holds only an authority threshold of 1 (S4), and a trust document that asks for more is `dist:bad-format` and keeps nothing. It has no rollback and no Facet body (H5). Its scanner reads canonical
 bytes only, so where the reference says `document:not-canonical` it says `dist:bad-format`, and a member name of
 `meta` longer than 32 bytes or outside ASCII is `dist:bad-format` too. A board that cannot hold even this profile is
 not a PEP (owner decision 13).
@@ -549,7 +557,7 @@ cause reported and nothing is staged.
 | Rule | Check | Cause when it fails |
 |---|---|---|
 | V2 | The sealed container reads (S2), and the body is no longer than the larger of the PEP's two bounds (E6) | `dist:bad-format`, `dist:too-large` |
-| V3 | The signatures (S3 to S5) | `dist:unknown-key`, `sig:invalid`, `sig:revoked-key` |
+| V3 | The signatures (S3 to S5) | `dist:below-threshold`, `dist:unknown-key`, `sig:invalid`, `sig:revoked-key` |
 | V4 | The envelope reads (E1, E2, E5, E8, E11) | `document:not-canonical`, `dist:bad-format` |
 | V5 | `targets` holds this PEP's kind, `artifact` is one this kind uses or a trust kind, and `stream` is this PEP's stream or `@trust` for a trust kind. A `trust.revocation`, a `trust.rotation` or a `trust.controller` is for every PEP whatever `targets` says, because one trust sequence must count the same for all of them (R1). An install kind on this PEP's stream is one it uses (IS5). An `operator.answer` on this PEP's stream is one it uses when its kind has escalation, which is `agent`, `gateway` and `cfs` (AF2, OP1), and on `host`, `mesh` and `xdp` it is `dist:target-mismatch`. Then the signed `body_size` is within the bound for that artifact (E6), which is checked before any body is read (B9) | `dist:target-mismatch`, then `dist:too-large` |
 | V6 | Time (T3, T4, and X4 for a trust kind) | `dist:not-yet-valid`, `dist:expired` |
@@ -1013,14 +1021,20 @@ floor that list or an earlier one raised.
  "format":"prismpath.dist-rotation/1","retire":"<key id, or the empty string>"}
 ```
 
+A rotation may also carry `"threshold"`, an integer from 1 to 4, which sorts after `retire` (O5). A rotation
+without it leaves the threshold as it is, so every rotation sealed before keeps its bytes and its meaning.
+
 **O1.** A `trust.rotation` travels on `@trust` and its `seq` follows R1. Revocations and rotations share
 the one trust sequence, so their order is total.
 
 **O2.** A rotation is accepted only when its sealed envelope is signed under the store as it is now and
 also under the store as the rotation would leave it, which is TUF's rule for a new root (TUF 5.3.4). With
 a threshold of 1 that means a counting signature by a key the store trusts now and a valid signature by
-the key in `add`. A rotation signed only by keys the store does
-not know is `dist:unknown-key`. One that lacks the new key's signature is `dist:rotation-invalid`.
+the key in `add`. At a threshold of k it means k counting signatures by keys the store trusts now, and k valid
+signatures by keys of the store it leaves, the key in `add` among them. A rotation signed only by keys the store
+does not know is `dist:unknown-key`, and one with some counting signatures but fewer than k is
+`dist:below-threshold`. One that lacks the new key's signature, or that the keys it leaves do not sign k times, is
+`dist:rotation-invalid`.
 
 **O3.** On acceptance the PEP adds the new key. When `retire` names a trusted key, that key is retired.
 A retired key's signatures no longer count (S5), and a release already active under it stays active
@@ -1029,6 +1043,13 @@ until it expires or is replaced. `retire` that names an unknown key is `dist:rot
 **O4.** `add` is never the PEP's own instance key, never a key id on the revocation list, never a key
 the store has retired, since a retired key does not come back, and never a key the PEP holds or has
 retired in the role `install`, `operator` or `controller` (K4). Each is `dist:rotation-invalid`.
+
+**O5.** `threshold`, when a rotation carries it, is the threshold of the store the rotation leaves, signed under
+the threshold the store holds now (O2). It is `dist:bad-format` outside 1 to 4, and `dist:rotation-invalid` when
+the authority keys the store leaves, which are those it holds after `add` and `retire`, neither retired nor revoked,
+do not sign the envelope that many times, as when the threshold is above their number. The PEP holds it durably with the new key (O3). The rotation is the only message that changes it. A
+revocation that leaves fewer unrevoked authority keys than the threshold leaves the store unable to sign anything
+and fails closed, and the way back is a provisioning (P3).
 
 ## 12. Expiry
 
@@ -1817,7 +1838,7 @@ owner's decision of 2026-12-04 appended 173 after 172, which section 9.5 registe
 | Code | Name | Class | Meaning |
 |---|---|---|---|
 | 135 | `dist:bad-format` | authority | A sealed envelope, an envelope or a trust body that does not read as its format |
-| 136 | `dist:unknown-key` | authority | No signature by a key the trust store holds, or fewer than the threshold |
+| 136 | `dist:unknown-key` | authority | No counting signature by a key the trust store holds (S5) |
 | 137 | `dist:target-mismatch` | authority | The envelope is not for this PEP's kind, artifact set or stream |
 | 138 | `dist:body-mismatch` | authority | A body or a fetched blob whose size or SHA-256 is not the one named |
 | 139 | `dist:seq-replay` | authority | A `seq` below the floor, or at it with another envelope |
@@ -1855,6 +1876,7 @@ owner's decision of 2026-12-04 appended 173 after 172, which section 9.5 registe
 | 171 | `dist:floor-unable` | state | A matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, `zone_reach` was `unknown`, the runtime did not hold the action floor, or its escalation closed unanswered (AF12), and the controller's finding for it (AF13) |
 | 172 | `dist:reconcile-timeout` | state | A reconciling PEP passed its reconcile deadline, lapsed its held release and ran its kind's reset into `contained` (C14, C15), and the controller's finding while status 4 lasts (C17) |
 | 173 | `dist:bounds-missing` | state | A release refused at staging, at commit or at a rollback because the PEP does not hold both an action floor and a ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because the PEP holds no ceiling, and the cause its beat carries until it has held both (IS3, SI7) |
+| 178 | `dist:below-threshold` | authority | A sealed envelope with at least one counting authority signature and fewer than the threshold the trust store names (S4, S5, O2) |
 
 Reused as they are. `sig:invalid` (2), `sig:revoked-key` (3), `wire:codebook-mismatch` (51),
 `document:not-canonical` (103), and the causes of the artifact checks of section 3.
@@ -1909,7 +1931,7 @@ of open cases. Every pull request this table once listed as in review is merged.
 | Case 105, one policy on a host, an agent and a cFS table | #155 | - | #155 | - | none |
 | Cases 137 and 138, a release id that names an artifact not staged | built | #151 | built | - | none |
 | C durable state, an unsaved floor override and a failed save | - | - | #152 | - | none. It has no case number |
-| 21.8, state integrity (SI1 to SI11) | built | built (SI1 to SI10) | built (SI1 to SI9) | - | none. SI11 is the agent home's, Python only |
+| 21.8, state integrity (SI1 to SI11) | built | built (SI1 to SI11) | built (SI1 to SI9) | - | none. SI11 is the agent home's, built in Python and in Rust (`agent/floor.rs`, `floor_log.rs`) |
 
 Built with the `xdp` section (#154): the edge loads its action floor in every table it loads, as a floor
 node reached first, and counts the floor's passes as floor answers with no `would` and no override (AF7).
@@ -2286,6 +2308,19 @@ the bound pair the owner decided the same day (IS16).
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
 | 370 | A `host` PEP is sent a commit with a delay of 120 milliseconds, asked 119 milliseconds later and again at 120, and asked by another entry point after the time has come. Another is sent a delayed commit whose release expires inside the delay, and a delayed commit for a release that is not staged | not active at 119 and active at 120, and active after the next entry point. The expired release is dropped and a commit for it is `dist:not-staged`, and the one that is not staged is `dist:not-staged` at once | B8, C3 | P R |
+| 371 | A PEP whose trust store holds the authority keys A, B and C at a threshold of 2 is sent a release signed by A and B, and one signed by all three | accepted twice | S4 | P R C |
+| 372 | The same PEP is sent a release signed by A alone, and one signed by a key it does not hold alone | `dist:below-threshold`, `dist:unknown-key` | S4, S5 | P R C |
+| 373 | The same PEP is sent a sealed container that holds A's entry twice | `dist:bad-format`, since no key counts twice and a repeated key id is refused before any signature is read | S2, S4 | P R C |
+| 374 | The same PEP is sent a release signed by A and a key it does not hold, and one signed by A, B and a key it does not hold | `dist:below-threshold`, accepted | S3, S4, S5 | P R C |
+| 375 | The same PEP is sent a release signed by A and B with a bad signature by C, and one signed by A with a bad signature by C | accepted, `dist:below-threshold` | S3, S4, S5 | P R C |
+| 376 | The same PEP is sent a rotation that adds D and sets the threshold to 3, signed by A, B and D, one signed by A and D, one signed by A and B alone, one that sets 4 and is signed by A, B and D, one that sets 5, then a release signed by two keys and one by three under the store the first one leaves | accepted, `dist:below-threshold`, `dist:rotation-invalid`, `dist:rotation-invalid`, `dist:bad-format`, `dist:below-threshold`, accepted | O2, O5, S4 | P R C |
+| 377 | A `host` and a `mesh` PEP whose action floor has a rate of one override in a window spend it, then both copies of the rate counts are removed and then damaged, and the call after each is asked. A rate book written by the Python PEP, with its `answers` and `open` members, is read by the Rust PEP, and the book the Rust PEP wrote is read by the Python PEP | the release decides the call after each loss, never the floor again. Each runtime reads the other's book to the same counts and finds the same rate spent | SI11, AF8 | P R |
+
+Cases 371 to 376 are the authority threshold (S4, O5). The C core holds the threshold in its trust store and counts
+it as the others do. Its anchor reader takes a `threshold` of 1 to the number of keys and at most 4, its rotation reader
+takes the optional `threshold` member under O5, and it reports the same three causes. Its durable trust part writes the
+threshold only above 1, as a last four byte count, so a store at 1 keeps the bytes it had. A part that holds a count it
+cannot reach does not read, and the PEP then holds its trust store as lost.
 
 Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2846,9 +2881,11 @@ an obstacle would report the way clear and so allow its own resume. The layout g
 field a staleness bound in seconds, which is never 0, and a rule that tests a field whose value is
 absent or older than its bound is silent. The labels live with the layout. On `cfs` they are the kinds
 of the layout header, on `mesh` the layout compiled into the firmware, and on `host` the qualification
-envelope the tables are admitted under. The engineer writes the same labels as a layout document, a
-canon/2 list of each field's register, role, bounds and staleness bound, and gives it to the sealing
-tool and the controller, which is how they make the checks of AF9 and AF10. Its SHA-256 is `layout` in
+envelope the tables are admitted under. The engineer writes the same labels as a layout document, the
+`prismpath.dist-layout/1` canon/2 document whose `fields` give each field's `name`, `register`, `role`,
+bounds `min` and `max` and staleness bound `stale`, and gives it to the sealing
+tool and the controller, which is how they make the checks of AF9 and AF10. The cFS app and the mesh
+firmware write and hash these same bytes, and a test holds the C and Python bytes equal. Its SHA-256 is `layout` in
 the `meta` of a table floor, and a PEP refuses a floor whose `layout` is not the hash of the layout it
 was built with, with `dist:target-mismatch`. On `agent`, `gateway` and `xdp` the PEP reads every field
 from the request itself, so all of them are independent. The cFS app today takes a monitor staleness
@@ -3321,7 +3358,8 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 3. A line left half written by a cut is cut off before the next line is written, so no receipt is joined to a
    fragment.
 4. A floor whose rate counts no copy of which reads starts every window spent (AF8), as the C core does. A removed
-   rates file gives back no allow.
+   rates file gives back no allow. A `host`, `mesh` and `agent` PEP keep one rate book under one format name, and
+   a PEP writes the first book when its action floor is applied, so a book no copy of which reads later was lost.
 5. A floor replaced in the middle of a session is answered under the new floor in a run of its own, named by the new
    floor's policy hash, so the floor answers in every state (AF1) and the file never records an allow that was not
    in force.

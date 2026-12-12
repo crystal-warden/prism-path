@@ -876,11 +876,14 @@ def _resolve_by_import(reference: str) -> object:
 
 
 def test_every_step_the_exporter_can_emit_resolves_to_code_by_import(tmp_path: Path):
-    from prismpath.exports import gemara_holding_enforcement_points, gemara_information_points
-    # the literals in the exporting modules, and the steps a real export of every kind of receipt carries
-    references = (set(_step_strings_in_source(gemara)) | set(_step_strings_in_source(gemara_information_points))
-                  | set(_step_strings_in_source(gemara_holding_enforcement_points))
-                  | set(_step_strings_in_source(gemara_audit)))
+    import importlib
+    import pkgutil
+    from prismpath import exports
+    # the literals in every module of the exporter, and the steps a real export of every kind of receipt carries
+    references = set()
+    for module_info in pkgutil.iter_modules(exports.__path__):
+        if module_info.name.startswith("gemara"):
+            references |= set(_step_strings_in_source(importlib.import_module(f"prismpath.exports.{module_info.name}")))
     bundle = _probe_bundle(tmp_path)
     for log in (bundle["enforcement_log"], bundle["evaluation_log"]):
         for steps in _all_values(log, "steps"):

@@ -20,6 +20,16 @@ pub fn from_hex(text: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Whether `text` is exactly `length` lower case hex digits, the spelling every digest, key and signature of the formats takes.
+pub fn is_lower_hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Whether a JSON value is a string of exactly `length` lower case hex digits.
+pub fn value_is_lower_hex(value: Option<&Value>, length: usize) -> bool {
+    value.and_then(Value::as_str).is_some_and(|text| is_lower_hex(text, length))
+}
+
 /// A JSON integer as Python's `isinstance(value, int)` sees it, except that a boolean is not one
 /// (Python's `True` is an `int`; a verifier that fails closed is the safer reading) and an integer
 /// past the `i64` range is not one either.
@@ -63,6 +73,19 @@ pub fn py_str(value: Option<&Value>) -> String {
 /// Python's `str.strip()`: Unicode white space and the four information separators.
 pub fn py_strip(text: &str) -> &str {
     text.trim_matches(|ch: char| ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch))
+}
+
+/// Python's `$` at the end of a pattern: the whole text, or the text before one final line feed.
+pub(crate) fn anchored(text: &str, whole: impl Fn(&str) -> bool) -> bool {
+    whole(text) || text.strip_suffix('\n').is_some_and(whole)
+}
+
+/// Python's `re.fullmatch` of `[a-z][a-z0-9_]{0,31}`: a class name of the owner's tables.
+pub(crate) fn is_class_name(text: &str) -> bool {
+    let mut characters = text.chars();
+    characters.next().is_some_and(|first| first.is_ascii_lowercase())
+        && text.len() <= 32
+        && characters.all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_')
 }
 
 #[cfg(test)]

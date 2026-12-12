@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from prismpath import canon
+
 MANIFEST_DIR = "manifest"
 SUFFIX = ".policy.md"
 DEFAULT_CERTAINTY, DEFAULT_AGREEMENT = "likely", 1
@@ -358,7 +360,7 @@ def write_floor(home: Path, current: str, generation: int, stream: Optional[str]
     `accepted_loosening` keys the owner acknowledged for this write. `held` is the floor it replaces, read before any
     write; none after a reset."""
     floor_written, data = floor_document(home, current, generation, stream, seq, held, accepted_loosening)
-    _atomic(Path(home) / FLOOR_FILE, data)
+    canon.durable_write_bytes(Path(home) / FLOOR_FILE, data, mode=0o600)
     return floor_written
 
 
@@ -379,10 +381,7 @@ def write_reset_notice(home: Path, problem: Optional[str]) -> None:
     notice = {"reset_at": int(time.time()), "problem": problem, "discarded_floor_kept_as": saved,
               "said": "the manifest floor did not verify and was discarded by `prismpath agent init --policy FILE "
                       "--reset-floor`; the home no longer knows which manifests it recorded before"}
-    tmp = Path(home) / (RESET_NOTICE + ".tmp")
-    tmp.write_text(json.dumps(notice, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, Path(home) / RESET_NOTICE)
+    canon.durable_write_bytes(Path(home) / RESET_NOTICE, (json.dumps(notice, indent=1, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
 
 
 def held_manifest(home: Path) -> bool:
@@ -404,22 +403,6 @@ def held_manifest(home: Path) -> bool:
         return held is not None
 
 
-def _atomic(path: Path, data: bytes) -> None:
-    """Write `data` to `path` through a temporary file beside it and one rename, mode 0600."""
-    import tempfile
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
-
 def install(home: Path, staging: Path) -> Path:
     """Put the staged copy in `staging` in place of the home's manifest directory. The attestation already names the
     staged copy (the caller writes it first), so a crash between the two renames leaves a home whose attestation names
@@ -439,8 +422,8 @@ def attest(home: Path, image: bytes, manifest_sha256: str, generation: int) -> N
     """Write the home's attestation of `image` again, naming `manifest_sha256` ("" for none) at the floor `generation`,
     through one rename."""
     from prismpath.onion import home as onion_home
-    _atomic(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(
-        home, _bare(image), manifest_sha256=manifest_sha256, generation=generation))
+    canon.durable_write_bytes(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(
+        home, _bare(image), manifest_sha256=manifest_sha256, generation=generation), mode=0o600)
 
 
 def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:

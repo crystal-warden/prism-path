@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import sandbox_exec
+from prismpath.agent import process_limit, sandbox_exec
 from prismpath.agent.profile import Profile
 from prismpath.workers import sandbox as worker_sandbox
 from prismpath.workers.code_nodes import Envelope
@@ -67,10 +67,12 @@ def _per_call(tmp_path, monkeypatch, profile, *, lib64=True, workspace_dir=False
     sock = str(Path(os.path.realpath(tmp_path)) / "egress.sock")
     seen = []
 
-    def capture(argv, timeout_s, stdin):
+    def capture(argv, timeout_s, stdin, limit):
         seen.append((list(argv), timeout_s, stdin))
         return sandbox_exec.SandboxResult(0, b"", b"")
     monkeypatch.setattr(sandbox_exec, "_run", capture)
+    monkeypatch.setattr(process_limit, "CGROUP_ROOT", tmp_path / "no-cgroups")         # the line pinned here is the one that holds
+    monkeypatch.setattr(process_limit, "SYSTEMD_RUN", str(tmp_path / "no-systemd-run"))     # the limit with `ulimit`, wherever the test runs
     sandbox_exec.run_backend("bwrap", "echo hi", ws, profile, stdin=b"", mount=str(ws) if mount is None else mount,
                              cwd=cwd, proxy_socket=sock if profile.net != "none" else "", control_paths=control_paths)
     assert len(seen) == 1

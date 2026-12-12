@@ -55,7 +55,8 @@ use super::{
     load, require, ArtifactKind, Canon2Tag, CeilingFormat, ChangeBasis, Hex64, InstallChangeFormat, InstallTrustFormat, MaybeHex64, Meta, PepView,
     RecordFormat, Refused, SortedSet, StagedSetsFormat, TargetKind, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
 };
-use crate::host::{atomic_write_private_bytes, HostError};
+use crate::host_io::{atomic_write_private_bytes, HostError};
+use crate::pyval::is_lower_hex;
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_rs::canon2::{codec, Doc};
 use serde::de;
@@ -1120,9 +1121,6 @@ fn witness_pae(unsigned: &[u8]) -> Vec<u8> {
     out
 }
 
-fn is_hex128(text: &str) -> bool {
-    text.len() == 128 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn owed_event_name(name: &str) -> Option<&'static str> {
     match name {
@@ -1201,7 +1199,7 @@ impl Witness {
     /// under the key it names, else None.
     pub fn read(raw: &[u8], node: Option<&[u8; 32]>) -> Option<Witness> {
         let doc: WitnessDoc = load(raw, "witness").ok()?;
-        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_hex128(&doc.sig) {
+        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_lower_hex(&doc.sig, 128) {
             return None;
         }
         let expected_floors: BTreeSet<&str> = [
@@ -1290,7 +1288,6 @@ pub fn read_witness(paths: &[String], node: Option<&[u8; 32]>) -> (Option<Witnes
 
 /// SI6: the directories of `paths` that exist and are group or other writable, or not owned by the effective uid.
 pub fn exposed(paths: &[String]) -> Vec<String> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: POSIX geteuid() has no preconditions and never fails.
@@ -1309,16 +1306,10 @@ pub fn exposed(paths: &[String]) -> Vec<String> {
         }
         found
     }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-        Vec::new()
-    }
 }
 
 /// SI6: set every directory under `paths` to mode 0700 and every file in them to mode 0600 recursively.
 pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fn walk(dir: &std::path::Path) -> Result<(), HostError> {
@@ -1343,10 +1334,6 @@ pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-    }
     Ok(())
 }
 
@@ -1361,79 +1348,6 @@ struct WitnessPatch {
 
 fn get(directory: &str, name: &Hex64) -> Option<Vec<u8>> {
     std::fs::read(format!("{directory}/{name}")).ok().filter(|data| Hex64::of(data) == *name)
-}
-
-/// The write of an install file that fails once, for the tests of a failed write at a site a whole file cannot be
-/// made unwritable for, since an earlier write of the same file in the same call has to take. Only with the
-/// `test-support` feature, which the crate's own tests turn on and no build of it does.
-#[cfg(feature = "test-support")]
-pub mod fault {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
-        static CUT: RefCell<Option<usize>> = const { RefCell::new(None) };
-    }
-
-    /// A power cut: the `nth` write from now (1 for the next) and every write after it do not reach the store, on
-    /// this thread, until `restore`. The writes before it took, so the store holds what a cut there leaves.
-    pub fn cut(nth: usize) {
-        CUT.with(|cut| *cut.borrow_mut() = Some(nth));
-    }
-
-    /// The power is back: no write is cut any more.
-    pub fn restore() {
-        CUT.with(|cut| *cut.borrow_mut() = None);
-    }
-
-    /// Whether a cut has come, so nothing reaches the store, a removal neither.
-    pub(crate) fn is_cut() -> bool {
-        CUT.with(|cut| *cut.borrow() == Some(0))
-    }
-
-    pub(crate) fn cut_off() -> bool {
-        CUT.with(|cut| {
-            let mut cut = cut.borrow_mut();
-            match cut.as_mut() {
-                Some(left) if *left <= 1 => {
-                    *left = 0;
-                    true
-                }
-                Some(left) => {
-                    *left -= 1;
-                    false
-                }
-                None => false,
-            }
-        })
-    }
-
-    /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
-    pub fn fail_write(suffix: &str, nth: usize) {
-        ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
-    }
-
-    /// Whether a failure is still armed, so the armed write has not come.
-    pub fn pending() -> bool {
-        ARMED.with(|armed| armed.borrow().is_some())
-    }
-
-    pub(crate) fn fails(path: &str) -> bool {
-        ARMED.with(|armed| {
-            let mut armed = armed.borrow_mut();
-            match armed.as_mut() {
-                Some((suffix, nth)) if path.ends_with(suffix.as_str()) => {
-                    *nth -= 1;
-                    let now = *nth == 0;
-                    if now {
-                        *armed = None;
-                    }
-                    now
-                }
-                _ => false,
-            }
-        })
-    }
 }
 
 fn write(path: &str, data: &[u8]) -> Result<(), HostError> {
@@ -1944,17 +1858,17 @@ impl Installed {
     /// left behind, so a set whose apply did not take is never reported at the resend of the set held before it.
     pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
-        if let Some((kind, event)) = owed {
-            owing.insert(kind, event);
-        }
-        self.save_with(record, owing)
+        owing.extend(owed);
+        let floor_held = matches!(owed, Some((SetKind::Floor, _))) && record.sets[SetKind::Floor as usize].is_some();
+        self.save_with(record, owing)?;
+        super::rate_book::Book::begin_if(floor_held, self.paths("rates.json"))
     }
 
     /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
     pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
         owing.extend(owed);
-        self.save_with(record, owing)
+        self.save_with(record, owing).and_then(|()| super::rate_book::Book::begin(self.paths("rates.json"))) // a pair holds a floor
     }
 
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
@@ -2055,7 +1969,7 @@ impl Installed {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash)) {
-                    let _ = crate::host::remove_file(entry.path());
+                    let _ = crate::host_io::remove_file(entry.path());
                 }
             }
         }
@@ -2074,7 +1988,7 @@ impl Installed {
             ..WitnessPatch::default()
         })?;
         for path in self.record_paths().into_iter().chain([format!("{}/staged.json", self.dir)]) {
-            match crate::host::remove_file(&path) {
+            match crate::host_io::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(HostError::Io(format!("{path}: {error}"))),

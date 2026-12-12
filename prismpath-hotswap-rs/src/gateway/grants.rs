@@ -21,7 +21,8 @@
 //! follows a stream (L2).
 
 use super::base64;
-use super::{anchored, is_class_name, is_lower_hex};
+use crate::pyval::{anchored, is_class_name};
+use crate::pyval::is_lower_hex;
 use crate::dist::envelope::{self as env, Envelope};
 use crate::dist::trust::{Role, TrustStore};
 use crate::dist::{ArtifactKind, Hex64, TargetKind, AUTHORITY, BAD_FORMAT, BODY_MISMATCH, EXPIRED, NOT_YET_VALID, REVOKED, TARGET_MISMATCH, TOO_LARGE};

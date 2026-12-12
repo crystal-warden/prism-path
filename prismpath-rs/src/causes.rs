@@ -11,7 +11,7 @@
 pub const CAUSE_NONE: u8 = 0;
 
 /// `registry_sha256()` of the Python registry when this file was generated.
-pub const REGISTRY_SHA256: &str = "e473f7a0d227c7386fbe29d13443c36ae1beade7c4db7405bc0df57ab82400b5";
+pub const REGISTRY_SHA256: &str = "5b251b6aa1cc7140511538743c2b3b2b619c530900c55e74bb554066c3d2d1c6";
 
 /// The cause class, the semantic axis of the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +331,10 @@ pub const AGENT_ZONE_LINK_ASKED: u8 = 175;
 pub const AGENT_HOME_GENERATION_OLDER: u8 = 176;
 /// `agent:home-emptied`
 pub const AGENT_HOME_EMPTIED: u8 = 177;
+/// `dist:below-threshold`
+pub const DIST_BELOW_THRESHOLD: u8 = 178;
+/// `agent:unreceipted-run`
+pub const AGENT_UNRECEIPTED_RUN: u8 = 179;
 
 /// Every registered cause, in registry order.
 pub const REGISTRY: &[Cause] = &[
@@ -477,6 +481,8 @@ pub const REGISTRY: &[Cause] = &[
     Cause { code: 175, name: "agent:zone-link-asked", class: CauseClass::Routing, description: "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves" },
     Cause { code: 176, name: "agent:home-generation-older", class: CauseClass::Authority, description: "an agent home whose generation is lower than the one its outside witness holds, or is the same generation with another floor than the witness holds, so a whole earlier set of its signed files was put back or another story was told at that generation; every call is refused and a write that would record the lower generation is refused, unless the owner signed a reset" },
     Cause { code: 177, name: "agent:home-emptied", class: CauseClass::State, description: "an agent home that holds no floor and the first generation, initialised again, while its outside witness holds a later generation for it, so the home was emptied of its floor, attestation and manifest copy; every call is refused and a write that would record the first generation is refused, unless the owner signed a reset" },
+    Cause { code: 178, name: "dist:below-threshold", class: CauseClass::Authority, description: "a distribution envelope with at least one counting authority signature and fewer than the threshold the trust store names, refused and nothing staged; no counting signature at all keeps the cause it had before the threshold went above one" },
+    Cause { code: 179, name: "agent:unreceipted-run", class: CauseClass::State, description: "a governed agent run whose per call sandbox runner reported running a shell command that no receipt in the run's journal allowed (no receipt, a receipt that refused it, another tool use id or another command digest, or a gap in the runner's reports), found by `prismpath agent verify` and `doctor`, so the run is not complete; it shows a command the runner ran without a receipt and cannot show one run outside the runner" },
 ];
 
 /// The engine's stop vocabulary mapped onto the registry; `terminal` and `waiting` are clean and have no cause.

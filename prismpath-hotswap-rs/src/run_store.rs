@@ -312,6 +312,12 @@ impl Run {
         Ok(run)
     }
 
+    /// The run of `session` kept in `directory` itself (`Run(directory, session)` in Python), for a caller that was told
+    /// the run's directory and not its root. Nothing is read or made, so the first operation says if there is no run.
+    pub fn at(directory: impl AsRef<Path>, session: &str, fold: Option<Arc<dyn SessionFold>>) -> Run {
+        Run { dir: directory.as_ref().to_path_buf(), session: session.to_string(), fold, decider: DECIDER.to_string() }
+    }
+
     pub fn existing(root: impl AsRef<Path>, session: &str, fold: Option<Arc<dyn SessionFold>>) -> Result<Run, RunError> {
         let run = Run { dir: root.as_ref().join(run_dir_name(session)), session: session.to_string(), fold, decider: DECIDER.to_string() };
         if !run.dir.join(IMAGE).exists() {

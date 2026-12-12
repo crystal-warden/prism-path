@@ -24,6 +24,14 @@ pub fn merkle_root(leaves_hex: &[String]) -> Result<String, String> {
     Ok(tree::root_of_bytes(&leaves).map(hex::encode).unwrap_or_default())
 }
 
+/// The root and an inclusion path for every leaf (`ledger_ots.merkle_root_and_paths`), the root `""` for none. A
+/// leaf that is not hex is refused, as in `merkle_root`, and never hashed as empty.
+pub fn merkle_root_and_paths(leaves_hex: &[String]) -> Result<(String, Vec<Vec<tree::Step>>), String> {
+    let leaves = leaves_hex.iter().map(|leaf| decode(leaf)).collect::<Result<Vec<_>, _>>()?;
+    let (root, paths) = tree::root_and_paths_of_bytes(&leaves);
+    Ok((root.map(hex::encode).unwrap_or_default(), paths))
+}
+
 /// One step of an inclusion path: the side the sibling sits on and its hex hash. As in the
 /// reference, any side other than `"R"` means the sibling is on the left.
 pub type PathStep = (String, String);
@@ -96,6 +104,8 @@ mod tests {
         assert!(verify_leaf("zz", &[], "").is_err());
         assert!(verify_leaf(&leaf(1), &[("R".to_string(), "zz".to_string())], "").is_err());
         assert!(merkle_root(&["zz".to_string()]).is_err());
+        assert!(merkle_root_and_paths(&["zz".to_string()]).is_err());
+        assert!(merkle_root_and_paths(&[leaf(1), "abc".to_string()]).is_err());
     }
 
     #[test]

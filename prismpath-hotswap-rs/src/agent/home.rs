@@ -19,7 +19,7 @@ use super::manifest;
 use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS};
 use crate::core_image::{Policy, ReadingDomain};
 use crate::dist::envelope;
-use crate::dist::{ArtifactKind, Meta, TargetKind};
+use crate::dist::{ArtifactKind, Meta, TargetKind, EXPIRED, NOT_YET_VALID, SIG_INVALID};
 use crate::keys::{check_separation, load_public, FileKey, Signer};
 
 /// Something the person can fix; the message says what (`onion.home.AgentError`).
@@ -121,11 +121,11 @@ fn check_sealed(sealed: &[u8], image: &[u8], authority: &VerifyingKey, now: i64)
     });
     let digest = crate::sha256_hex(image);
     let cause = if !signed {
-        Some("sig:invalid")
+        Some(SIG_INVALID)
     } else if read.not_before - now > SKEW_SECONDS {
-        Some("dist:not-yet-valid")
+        Some(NOT_YET_VALID)
     } else if now >= read.expires {
-        Some("dist:expired")
+        Some(EXPIRED)
     } else if image.len() as i64 != read.body_size || read.body_sha256.as_str() != digest || read.policy_sha256.as_str() != digest {
         Some("image:sha256-mismatch")
     } else {
@@ -220,4 +220,26 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach") };
     let terms = manifest::recorded(home, &authority_raw, &facts, &manifest::Attested { named, generation }, now).map_err(error)?;
     Ok(Checked { policy, terms })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(fields: &[&str]) -> Doc {
+        let mut sorted = fields.to_vec();
+        sorted.sort_unstable();
+        let members: Vec<String> = sorted.iter().map(|name| format!("\"{name}\":{{}}")).collect();
+        prismpath_rs::canon2::read(format!("{{\"fields\":{{{}}}}}", members.join(",")).as_bytes()).expect("a canon/2 document")
+    }
+
+    // The Python hook builds an information point for a field the classifier does not produce. This reader does
+    // not, so the whole home is refused, and the refusal names the Python hook as the one that decides it.
+    #[test]
+    fn an_image_that_declares_an_evidence_field_is_refused_and_the_words_name_the_python_hook() {
+        let field = CLASSIFIER_FIELDS.first().copied().expect("the classifier produces fields");
+        assert!(check_classifier_fields(&image(&[field])).is_ok());
+        let refusal = check_classifier_fields(&image(&[field, "an_information_point_field"])).expect_err("a refusal");
+        assert!(refusal.to_string().contains("which the Rust hook does not read; decide with the Python hook"), "{refusal}");
+    }
 }

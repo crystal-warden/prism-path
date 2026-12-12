@@ -7,11 +7,13 @@
 //! and with a ceiling listing every table a test stages, which a host built with no layout needs alone.
 #![allow(dead_code)]
 
+use prismpath_hotswap_rs::host::HostAudit;
 use super::common::Scratch;
 use ed25519_dalek::SigningKey;
 use prismpath_hotswap_rs::dist::envelope::{self as env, EnvelopeDoc};
 use prismpath_hotswap_rs::dist::install::{self, AsName};
-use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, PepError, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Pep, PepError, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, StateRecord};
 use prismpath_hotswap_rs::dist::statement::{self as statements, Statement};
 use prismpath_hotswap_rs::dist::trust::{anchor2_bytes, anchor_bytes, Role};

@@ -1250,7 +1250,7 @@ class ContextCloudZones:
         self.stats["cached"] = not ask
         if not ask:
             return answers
-        deadline = started + budget
+        deadline = started + (budget if os.path.isfile(self.real_exe) else 30.0)   # a missing program fails at once, never late
         pool = ThreadPoolExecutor(max_workers=min(WORKERS, len(ask)))
         try:
             futures = {pool.submit(self._function, name, max(deadline - time.monotonic(), 0.001), direction):

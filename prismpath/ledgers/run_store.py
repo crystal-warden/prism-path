@@ -78,8 +78,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from prismpath import canon
 from prismpath.kernel import canon2
-from prismpath.ledgers import core_evidence, journal_reader, run_outcome_report, run_seal_files
+from prismpath.ledgers import core_evidence, journal_reader, run_extras_shapes, run_outcome_report, run_seal_files
 from prismpath.ports.receipts import SessionFold
 
 try:                                    # Linux, macOS
@@ -105,13 +106,13 @@ OUTCOME_FORMAT = "prismpath.outcome/1"
 MAX_UNBOUND_OUTCOMES = 256
 MAX_TOOL_NAME = 128
 HOOK_EVENTS = ("PostToolUse", "PostToolUseFailure")
-OUTCOME_SOURCES = ("hook", "runner", "session-end")
+OUTCOME_SOURCES = ("hook", "runner", "session-end")   # strongest first: a hook outcome wins over the runner and the session end
 NO_OUTCOME = {"allow": "no outcome", "escalate": "no outcome (declined or not run)"}
 OUTCOME_CLASSES = ("ran", "failed", *NO_OUTCOME.values())
 UNBOUND_REASONS = ("no-tool-use-id", "no-receipt", run_outcome_report.REFUSED_REPORTED_RUN_REASON, "duplicate")
 _BOUND_KEYS = {"format", "i", "source", "event", "tool", "outcome", "decision", "receipt", "receipt_sha256", "prev", "sha256"}
 _UNBOUND_KEYS = {"format", "i", "source", "event", "tool", "outcome", "reason", "prev", "sha256"}
-_OPTIONAL_OUTCOME_KEYS = {"tool_use_id", "failure"}
+_OPTIONAL_OUTCOME_KEYS = {"tool_use_id", "failure", "command_sha256", "run_sequence"}
 _TOOL_USE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 LOCK = "lock"
 _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -130,134 +131,6 @@ UNCOVERED_FLAGS = ("--allow-host", "--local-model", "--max-processes", "--ro")
 _GRANT_ID = re.compile(r"[0-9a-f]{32}(?:[0-9a-f]{32})?")     # an older grant's id, or a grant envelope's id
 
 
-_DISAGREEMENT_EDGE_KEYS = {"caller", "call", "file", "line", "col", "target"}
-
-
-def _valid_engine_disagreements(items: Any) -> bool:
-    if not isinstance(items, list) or not items:
-        return False
-    for item in items:
-        if not isinstance(item, dict) or set(item) != {"engine", "edges"}:
-            return False
-        if not isinstance(item["engine"], str) or not item["engine"]:
-            return False
-        edges = item["edges"]
-        if not isinstance(edges, list):
-            return False
-        for edge in edges:
-            if not isinstance(edge, dict) or set(edge) != _DISAGREEMENT_EDGE_KEYS:
-                return False
-            if any(not isinstance(edge[k], str) for k in ("caller", "call", "file", "target")):
-                return False
-            if any(isinstance(edge[k], bool) or not isinstance(edge[k], int) or edge[k] < 0 for k in ("line", "col")):
-                return False
-    return True
-
-
-ZONE_CONTRACT_STATES = ("holds", "broken", "unchecked", "unbound", "unknown")
-
-
-_BROKER_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-_BROKER_HEADER = re.compile(r"[!#$%&'*+.^_`|~0-9a-z-]{1,64}")
-BROKER_CHECKS = ("ok", "none", "malformed", "unknown-key", "revoked", "expired", "stale", "bad-signature", "replay")
-BROKER_REFUSALS = ("policy", "not-bound", "store-unreadable", "secret-absent")
-
-
-def broker_record(agent: str, check: str, route_class: str, bound, attached: bool, refused: Optional[str],
-                  key: Optional[str] = None, attestation: Optional[str] = None) -> Dict[str, Any]:
-    """The `broker` extra of a gateway request under a policy that reads `agent`: the agent and why its signature
-    read so, the enrolled key's id and attestation, the route class, each (role, secret, header) the agent's roles
-    bind there, by name, whether the secrets were attached and, when the request went without them, why. Never a
-    secret's value."""
-    out: Dict[str, Any] = {"agent": agent, "attached": bool(attached), "bound": [dict(one) for one in bound],
-                           "check": check, "route_class": route_class}
-    if refused is not None:
-        out["refused"] = refused
-    if key is not None:
-        out["key"] = key
-    if attestation is not None:
-        out["attestation"] = attestation
-    return out
-
-
-def _valid_broker(item: Any) -> bool:
-    if not isinstance(item, dict) or not {"agent", "attached", "bound", "check", "route_class"} <= set(item) \
-            <= {"agent", "attached", "bound", "check", "route_class", "refused", "key", "attestation"}:
-        return False
-    if not isinstance(item["agent"], str) or not _BROKER_NAME.fullmatch(item["agent"]):
-        return False
-    if item["check"] not in BROKER_CHECKS or not isinstance(item["attached"], bool):
-        return False
-    if not isinstance(item["route_class"], str) or not _BROKER_NAME.fullmatch(item["route_class"]):
-        return False
-    bound = item["bound"]
-    if not isinstance(bound, list) or not all(
-            isinstance(one, dict) and set(one) == {"header", "role", "secret"}
-            and isinstance(one["role"], str) and _BROKER_NAME.fullmatch(one["role"])
-            and isinstance(one["secret"], str) and _BROKER_NAME.fullmatch(one["secret"])
-            and isinstance(one["header"], str) and _BROKER_HEADER.fullmatch(one["header"]) for one in bound):
-        return False
-    if "refused" in item and item["refused"] not in BROKER_REFUSALS:
-        return False
-    if item["attached"] and ("refused" in item or not bound):
-        return False
-    if "key" in item and not (isinstance(item["key"], str) and _HEX64.fullmatch(item["key"])):
-        return False
-    return "attestation" not in item or item["attestation"] == "none"
-
-
-def _valid_zone_contracts(items: Any) -> bool:
-    """`zone_contracts`: a non empty list of `{"statement", "state", "used", "breaks", "what"}`, each statement a name,
-    its state one of `ZONE_CONTRACT_STATES`, `used` and `breaks` booleans and `what` a text or null."""
-    if not isinstance(items, list) or not items:
-        return False
-    for item in items:
-        if not isinstance(item, dict) or set(item) != {"statement", "state", "used", "breaks", "what"}:
-            return False
-        if not isinstance(item["statement"], str) or not item["statement"] or \
-                item["state"] not in ZONE_CONTRACT_STATES:
-            return False
-        if not isinstance(item["used"], bool) or not isinstance(item["breaks"], bool):
-            return False
-        if item["what"] is not None and not isinstance(item["what"], str):
-            return False
-    return True
-
-
-def _count(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
-def _valid_zone_hold(item: Any) -> bool:
-    """`zone_hold`: `{"state": "held", "protected", "lagging", "held", "linked"}` with three counts and a sorted list
-    of paths, or `{"state": "unknown", "why"}` with a text."""
-    if not isinstance(item, dict):
-        return False
-    if item.get("state") == "unknown":
-        return set(item) == {"state", "why"} and isinstance(item["why"], str) and 0 < len(item["why"]) <= 300
-    if item.get("state") != "held" or set(item) != {"state", "protected", "lagging", "held", "linked"}:
-        return False
-    linked = item["linked"]
-    return (_count(item["protected"]) and _count(item["lagging"]) and _count(item["held"]) and isinstance(linked, list)
-            and len(linked) <= 16
-            and all(isinstance(path, str) and path for path in linked) and linked == sorted(linked))
-
-
-def _valid_zone_unknown(items: Any) -> bool:
-    if not isinstance(items, list) or not items:
-        return False
-    for item in items:
-        if not isinstance(item, dict) or set(item) != {"reason", "name", "direction"}:
-            return False
-        if not isinstance(item["reason"], str) or not item["reason"]:
-            return False
-        if item["name"] is not None and not isinstance(item["name"], str):
-            return False
-        if item["direction"] not in (None, "forward", "reverse", "added"):
-            return False
-    return True
-
-
 @dataclass(frozen=True)
 class Extras:
     """What a journal line carries beside its reading and receipt. Each field is optional and is kept on the line
@@ -266,7 +139,10 @@ class Extras:
 
     `sandbox_profile` is the SHA-256 of the sandbox profile the allowed call was rewritten to run under, kept beside
     the receipt (the receipt is exactly `prismpath.core-receipt/1`, which has no such field), so it is bound to the
-    line by the journal's own check and is not part of the sealed root. `sandbox_backend` (`bwrap` or `landlock`)
+    line by the journal's own check and is not part of the sealed root. `sandbox_command_sha256` is the SHA-256 of the
+    shell command text the hook had the runner run (`observe.command_digest`), which the runner computes for itself
+    and reports, so `run_observer` can tell a command the runner ran from a receipt that allowed that command.
+    `sandbox_backend` (`bwrap` or `landlock`)
     is the per call sandbox the hook had the call rewritten to run in; a line that has none was written before the
     backend was recorded and means bwrap. `tool_use_id`, the id Claude Code gave the call, is kept the same way, so
     the PostToolUse outcome of that call can be bound to this receipt (`Run.outcome_of_hook`); a value that is not
@@ -293,6 +169,7 @@ class Extras:
     line. Like every extra they are outside the sealed root."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
+    sandbox_command_sha256: Optional[str] = None
     tool_use_id: Optional[str] = None
     grant: Optional[Dict[str, str]] = None
     routes_sha256: Optional[str] = None
@@ -316,6 +193,8 @@ class Extras:
             entry["sandbox"] = {"profile_sha256": self.sandbox_profile}
             if self.sandbox_backend is not None:
                 entry["sandbox"]["backend"] = self.sandbox_backend
+            if self.sandbox_command_sha256 is not None:
+                entry["sandbox"]["command_sha256"] = self.sandbox_command_sha256
         if valid_tool_use_id(self.tool_use_id):
             entry["tool_use_id"] = self.tool_use_id
         if self.grant is not None:
@@ -354,8 +233,9 @@ class Extras:
             return False
         sandbox, grant = entry.get("sandbox"), entry.get("grant")
         if "sandbox" in entry and not (isinstance(sandbox, dict)
-                                       and set(sandbox) in ({"profile_sha256"}, {"profile_sha256", "backend"})
+                                       and {"profile_sha256"} <= set(sandbox) <= {"profile_sha256", "backend", "command_sha256"}
                                        and _HEX64.fullmatch(str(sandbox["profile_sha256"]))
+                                       and ("command_sha256" not in sandbox or _HEX64.fullmatch(str(sandbox["command_sha256"])))
                                        and sandbox.get("backend", "bwrap") in ("bwrap", "landlock")):
             return False
         if "tool_use_id" in entry and not valid_tool_use_id(entry["tool_use_id"]):
@@ -369,20 +249,20 @@ class Extras:
                                      and _GRANT_ID.fullmatch(str(grant["grant_id"]))
                                      and _HEX64.fullmatch(str(grant["grant_sha256"]))):
             return False
-        if "engine_disagreements" in entry and not _valid_engine_disagreements(entry["engine_disagreements"]):
+        if "engine_disagreements" in entry and not run_extras_shapes.valid_engine_disagreements(entry["engine_disagreements"]):
             return False
-        if "zone_unknown" in entry and not _valid_zone_unknown(entry["zone_unknown"]):
+        if "zone_unknown" in entry and not run_extras_shapes.valid_zone_unknown(entry["zone_unknown"]):
             return False
         questions = entry.get("zone_questions")
         if "zone_questions" in entry and (isinstance(questions, bool) or not isinstance(questions, int) or questions < 0):
             return False
-        if "zone_contracts" in entry and not _valid_zone_contracts(entry["zone_contracts"]):
+        if "zone_contracts" in entry and not run_extras_shapes.valid_zone_contracts(entry["zone_contracts"]):
             return False
         if "enforcement_point" in entry and entry["enforcement_point"] not in HOLDING_ENFORCEMENT_POINTS:
             return False
-        if "broker" in entry and not _valid_broker(entry["broker"]):
+        if "broker" in entry and not run_extras_shapes.valid_broker(entry["broker"]):
             return False
-        if "zone_hold" in entry and not _valid_zone_hold(entry["zone_hold"]):
+        if "zone_hold" in entry and not run_extras_shapes.valid_zone_hold(entry["zone_hold"]):
             return False
         return True
 
@@ -489,25 +369,6 @@ def _locked(path: Path):
                 _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)
         finally:
             os.close(fd)                # releases a flock too
-
-
-def _fsync_dir(path: Path) -> None:
-    if os.name == "nt":                 # pragma: no cover
-        return
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _write_durable(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
 
 
 def journal_line(line: bytes, n: int, session: str, image_sha256: str) -> Dict[str, Any]:
@@ -637,8 +498,8 @@ class Run:
                 if path.read_bytes() != image:
                     raise RunError(f"session {session}: the run was begun with another policy image")
             else:
-                _write_durable(path, image)
-                _fsync_dir(run.dir)
+                canon.atomic_write_bytes(path, image)
+                canon.fsync_dir(run.dir)
         return run
 
     @classmethod
@@ -849,7 +710,7 @@ class Run:
             finally:
                 os.close(fd)
             if new:
-                _fsync_dir(self.dir)
+                canon.fsync_dir(self.dir)
             if counts is not None:
                 try:
                     counts = self.fold.step(counts, entry)
@@ -889,7 +750,7 @@ class Run:
             finally:
                 os.close(fd)
             if new:
-                _fsync_dir(self.dir)
+                canon.fsync_dir(self.dir)
             return entry["i"]
 
     @staticmethod
@@ -982,7 +843,7 @@ class Run:
         finally:
             os.close(fd)
         if new:
-            _fsync_dir(self.dir)
+            canon.fsync_dir(self.dir)
         lines.append(entry)
         return entry
 
@@ -1039,11 +900,19 @@ class Run:
                 target, "hook", event, tool, "ran" if event == "PostToolUse" else "failed", failure))
 
     def outcome_of_runner(self, receipt: int, image_sha256: str, profile_sha256: str, returncode: int,
-                          timed_out: bool = False) -> Optional[Dict[str, Any]]:
+                          timed_out: bool = False, tool_use_id: Optional[str] = None,
+                          command_sha256: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Record that the per call sandbox's runner finished the allowed (or approved) shell command of `receipt`:
         `ran` for exit status 0, `failed` otherwise or at the time limit. Bound the way an observation is (the
         receipt exists, the image and profile hashes are its), and refused the same way. A second report for one
-        receipt is dropped. Like every outcome it is a claim of the process that sent it, read by nothing that decides."""
+        receipt is dropped. Like every outcome it is a claim of the process that sent it, read by nothing that decides.
+
+        The runner is a process apart from the hook, so what it reports of its own is a second record of the call:
+        `tool_use_id` is the id it was given, `command_sha256` the digest of the command it ran, and `run_sequence`
+        the place of the report among the run's runner reports. The line keeps the runner's own values, never the
+        journal's, so `run_observer.check` can hold the two accounts against each other. A runner that reports
+        neither leaves the journal's id on the line and writes no digest or sequence (a report from before the
+        fields existed)."""
         with _locked(self.dir / LOCK):
             entries = self._entries()
             if not isinstance(receipt, int) or isinstance(receipt, bool) or not 0 <= receipt < len(entries):
@@ -1056,8 +925,17 @@ class Run:
                 return None
             failed = bool(timed_out) or returncode != 0
             failure = "timed-out" if timed_out else "exit-nonzero" if failed else None
-            return self._add_outcome(lines, self._bound_fields(
-                entries[receipt], "runner", "runner", "Bash", "failed" if failed else "ran", failure))
+            fields = self._bound_fields(entries[receipt], "runner", "runner", "Bash", "failed" if failed else "ran", failure)
+            if command_sha256 is not None:
+                if not _HEX64.fullmatch(str(command_sha256)):
+                    raise RunError(f"session {self.session}: the runner's command digest is not a SHA-256")
+                fields["command_sha256"] = command_sha256
+                fields["run_sequence"] = sum(1 for l in lines if l["source"] == "runner" and "run_sequence" in l)
+                if valid_tool_use_id(tool_use_id):
+                    fields["tool_use_id"] = tool_use_id
+                else:
+                    fields.pop("tool_use_id", None)
+            return self._add_outcome(lines, fields)
 
     def infer_outcomes(self) -> int:
         """At the end of a session, record every allowed receipt that has no outcome as `no outcome` and every
@@ -1081,6 +959,12 @@ class Run:
         """Every outcome line of the run, as written."""
         with _locked(self.dir / LOCK):
             return self._outcome_lines()
+
+    def journal_and_outcomes(self) -> "tuple[List[Dict[str, Any]], List[Dict[str, Any]]]":
+        """`(entries, lines)`: every journal line and every outcome line, read together under the lock, for a reader
+        that holds the two against each other (`run_observer`)."""
+        with _locked(self.dir / LOCK):
+            return self._entries(), self._outcome_lines()
 
     def outcome_map(self) -> Dict[int, str]:
         """Receipt index to `ran` or `failed`, for each receipt with an outcome a hook or the runner reported. The
@@ -1204,9 +1088,9 @@ class Run:
             out["receipts.roots.jsonl"] = canon2.dumps(statement) + b"\n"
             for name in core_evidence.FILES:         # the root statement is last in FILES' order of writing below
                 if name != "receipts.roots.jsonl":
-                    _write_durable(self.dir / name, out[name])
-            _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
-            _fsync_dir(self.dir)
+                    canon.atomic_write_bytes(self.dir / name, out[name])
+            canon.atomic_write_bytes(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
+            canon.fsync_dir(self.dir)
             self._ask_witness(Path(keys), statement, leaves, asks)
             return manifest
 
@@ -1248,9 +1132,9 @@ class Run:
         out["receipts.roots.jsonl"] = canon2.dumps(statement) + b"\n"
         for name in core_evidence.STREAM_FILES:
             if name != "receipts.roots.jsonl":
-                _write_durable(self.dir / name, out[name])
-        _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
-        _fsync_dir(self.dir)
+                canon.atomic_write_bytes(self.dir / name, out[name])
+        canon.atomic_write_bytes(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
+        canon.fsync_dir(self.dir)
         self._ask_witness(home, statement, leaves, asks)
         return manifest
 

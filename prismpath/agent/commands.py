@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from prismpath import canon
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.agent import hook_errors, outcome_text
 from prismpath.agent.manifest_home import RESET_NOTICE  # noqa: F401 - `status` reads it, and tests import it here
@@ -136,9 +137,7 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
             agreed = False
         if agreed:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(after_text, encoding="utf-8")
-            os.replace(tmp, path)
+            canon.durable_write_bytes(path, after_text.encode("utf-8"))
             settings_state = "written"
         else:
             settings_state = "not written"
@@ -474,11 +473,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             for name, data in ((POLICY_FILE, image),
                                (ATTESTATION_FILE, _attestation(home, image, label, manifest_sha256=named,
                                                                generation=generation))):
-                tmp = home / (name + ".tmp")
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                os.replace(tmp, home / name)
+                canon.durable_write_bytes(home / name, data, mode=0o600)
         # then the signed floor names what is in force: a crash before it leaves a floor that names something else
         if staging is not None:
             manifest_home.install(home, staging)
@@ -557,7 +552,7 @@ def hook_main() -> int:
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
            ask_witness: Optional[str] = None) -> int:
-    from prismpath.ledgers import run_store, witness_service
+    from prismpath.ledgers import run_observer, run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
     stream = onion_home.is_distributed(home)
@@ -583,9 +578,10 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                 # over, so a changed seal file is refused rather than repaired
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
+                row["observer"] = observer = run_observer.of_run(run)   # kept first: `run.verify` refuses these lines with no cause
                 result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 counts = run.outcome_counts()
-                checks = not verify_findings(result, counts)
+                checks = not verify_findings(result, counts, observer=observer)
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
@@ -625,7 +621,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
             print(f"no runs in {home / RUNS_DIR}", file=out)
         for row in results:
             if row.get("error"):
-                print(f"{row['session']}: REFUSED ({row['error']})", file=out)
+                print(f"{row['session']}: REFUSED ({row['error']}){outcome_text.observer_clause(row)}", file=out)
             elif row.get("note"):
                 print(f"{row['session']}: {row['note']}", file=out)
             else:
@@ -638,6 +634,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
                       + outcome_text.verify_clause(row)
+                      + outcome_text.observer_clause(row)
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
                          f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")

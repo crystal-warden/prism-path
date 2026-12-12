@@ -152,7 +152,7 @@ def test_a_death_between_saving_a_revocation_and_the_lapse_comes_back_lapsed(enf
 
     def die(*_args, **_kwargs):
         raise Died()
-    monkeypatch.setattr(enforcement_point.pep, "lapse", die)
+    monkeypatch.setattr(enforcement_point.pep.committing, "lapse", die)
     with pytest.raises(Died):
         enforcement_point.revoke(1, policies=[H(OLD), H(NEW)])
     monkeypatch.undo()

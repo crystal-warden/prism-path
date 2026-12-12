@@ -90,6 +90,7 @@ pub fn extras_of(spec: Option<&Value>) -> Extras {
     let list = |key: &str| spec.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
     extras.sandbox_profile = text("sandbox_profile");
     extras.sandbox_backend = text("sandbox_backend");
+    extras.sandbox_command_sha256 = text("sandbox_command_sha256");
     extras.tool_use_id = text("tool_use_id");
     extras.grant = spec.get("grant").map(|grant| (grant["grant_id"].as_str().unwrap().to_string(), grant["grant_sha256"].as_str().unwrap().to_string()));
     extras.routes_sha256 = text("routes_sha256");

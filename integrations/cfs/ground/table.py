@@ -65,22 +65,23 @@ COMMAND, PARAMETER, INDEPENDENT, PROPOSER = range(4)
 
 
 def layout_document(fields) -> bytes:
-    """The layout document of AF10: a canon/2 list of each field's register, role, bounds and staleness bound, from
-    (register, role, min, max, stale) rows. Its SHA-256 is `layout` in the `meta` of a table floor. An independent
-    field has a staleness bound of at least one second and no other field has one, so a layout that would read a
-    reading of the world as never stale is refused here, before any floor is sealed for it."""
-    from prismpath.kernel import canon2
+    """The layout document of AF10, from (register, name, role, min, max, stale) rows: the one `prismpath.dist-layout/1`
+    document the controller and every Python model read (`prismpath/distribution/floor_layout.py` is its authority),
+    so the app's C writes the same bytes (`PP_Kernel_LayoutDocument`). Its SHA-256 is `layout` in the `meta` of a table
+    floor. An independent field has a staleness bound of at least one second and no other field has one, so a layout
+    that would read a reading of the world as never stale is refused here, before any floor is sealed for it."""
+    from prismpath.distribution.floor_layout import layout_body
     rows = []
-    for reg, role, low, high, stale in sorted(fields):
+    for reg, name, role, low, high, stale in sorted(fields):
         if role not in range(len(ROLES)) or not low <= high:
             raise ValueError(f"register {reg}: role {role} with bounds {low} to {high} is not a layout field")
         if (role == INDEPENDENT) != (stale > 0) or stale < 0:
             raise ValueError(f"register {reg}: an independent field takes a staleness bound of 1 second or more, and "
                              f"no other field takes one (AF10), not {stale}")
-        rows.append({"max": high, "min": low, "reg": reg, "role": ROLES[role], "stale": stale})
-    if [row["reg"] for row in rows] != list(range(len(rows))) or sum(row["role"] == "command" for row in rows) > 1:
-        raise ValueError("a layout labels each register once, in order, and at most one command field")
-    return canon2.dumps(rows)
+        rows.append({"max": high, "min": low, "name": name, "register": reg, "role": ROLES[role], "stale": stale})
+    if [row["register"] for row in rows] != list(range(len(rows))) or sum(row["role"] == "command" for row in rows) != 1:
+        raise ValueError("a layout labels each register once, in order, and exactly one command field")
+    return layout_body(rows)
 
 
 def pack(built: dict) -> bytearray:

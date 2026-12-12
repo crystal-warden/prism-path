@@ -203,8 +203,8 @@ fn observe_of(value: &Value) -> Observe {
     let receipt = value["receipt"].as_u64().unwrap();
     let (image_sha256, profile_sha256) = (text(&value["image_sha256"]), text(&value["profile_sha256"]));
     match value.get("socket") {
-        Some(socket) => Observe::Socket { socket: text(socket), session, receipt, image_sha256, profile_sha256 },
-        None => Observe::Run { run_dir: text(&value["run_dir"]), session, receipt, image_sha256, profile_sha256 },
+        Some(socket) => Observe::Socket { socket: text(socket), session, receipt, image_sha256, profile_sha256, tool_use_id: None },
+        None => Observe::Run { run_dir: text(&value["run_dir"]), session, receipt, image_sha256, profile_sha256, tool_use_id: None },
     }
 }
 

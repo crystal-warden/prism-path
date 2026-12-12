@@ -684,7 +684,7 @@ def test_case_346_an_agent_home_with_no_ceiling_asks_no_floor_and_reads_no_fallb
     sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
     assert sent[-1].event == "install-widened" and enforcement_point.pep.bounds_missing() == "dist:bounds-missing"
     with monkeypatch.context() as patched:                       # a fallback held from before the rule
-        patched.setattr(type(enforcement_point.pep), "_ceiling_bound", lambda self: True)
+        patched.setattr(type(enforcement_point.pep.staging), "ceiling_bound", lambda self: True)
         held = enforcement_point.send(enforcement_point.install_set("install.fallback", {"policy.core": NO_READS, "egress.hosts": hosts}, 1,
                                             widens=True))
     assert held[-1].event == "install-widened"

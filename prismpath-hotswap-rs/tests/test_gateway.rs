@@ -561,10 +561,15 @@ fn private_directory() -> tempfile_dir::Dir {
 /// The gateway of a session: the policy, the routes, a verifier of the corpus' authority key at the corpus' clock, and
 /// the reader of workload identities when the session names one.
 fn gateway_of(case: &Value, corpus: &Value, home: &std::path::Path, upstream: String) -> Arc<prismpath_hotswap_rs::gateway::proxy::Gateway> {
+    Arc::new(gateway_result(case, corpus, home, upstream, None).expect("a gateway"))
+}
+
+/// The gateway of a session as `gateway_of` builds it, or why it cannot be made. `image` replaces the session's policy.
+fn gateway_result(case: &Value, corpus: &Value, home: &std::path::Path, upstream: String, image: Option<&[u8]>) -> Result<prismpath_hotswap_rs::gateway::proxy::Gateway, String> {
     use prismpath_hotswap_rs::gateway::decide::{FixedState, State};
     use prismpath_hotswap_rs::gateway::identity::{Identity, Setting};
     use prismpath_hotswap_rs::gateway::proxy::{Gateway, Options};
-    let image = bytes(&case["policy"]);
+    let image = image.map_or_else(|| bytes(&case["policy"]), <[u8]>::to_vec);
     let now = corpus["now"].as_i64().unwrap();
     let routes = prismpath_hotswap_rs::gateway::kind::read_routes(&bytes(&case["routes"])).unwrap();
     let verifier = Verifier::local(raw32(text(&corpus["grants"]["authority"])), &prismpath_hotswap_rs::sha256_hex(&image), Some(home.join("grants.revoked")), fixed_clock(now), None);
@@ -596,7 +601,7 @@ fn gateway_of(case: &Value, corpus: &Value, home: &std::path::Path, upstream: St
         }
         settings.fixed_clock = Some(now as f64);
     }
-    Arc::new(Gateway::new(settings, &image, Box::new(FixedState(Arc::new(state)))).expect("a gateway"))
+    Gateway::new(settings, &image, Box::new(FixedState(Arc::new(state))))
 }
 
 /// A scripted client and service through the gateway give Python's responses, the bytes the service received and the
@@ -651,4 +656,38 @@ fn every_session_of_the_corpus_gives_the_responses_requests_and_receipts_python_
         let prefix = std::fs::read(run.join("journal.prefix")).unwrap_or_default();
         assert_eq!(String::from_utf8_lossy(&prefix), String::from_utf8_lossy(&bytes(&case["prefix"])), "{name}: the journal prefix");
     }
+}
+
+/// An upstream over `https` is refused when the gateway is made, since the crate has no TLS library. Python opens an
+/// `HTTPSConnection`.
+#[test]
+fn an_https_upstream_is_refused_when_the_gateway_is_made() {
+    let corpus = corpus();
+    let case = &corpus["sessions"][0];
+    let directory = private_directory();
+    let refusal = gateway_result(case, &corpus, directory.path(), "https://service.example".into(), None).map(|_| ()).expect_err("a refusal");
+    assert!(refusal.contains("TLS"), "{refusal}");
+}
+
+/// A policy that does not load leaves a gateway that decides nothing, and its failure names the Rust error in
+/// parentheses where Python names the exception it raised.
+#[test]
+fn a_gateway_that_cannot_load_its_policy_says_why_with_the_name_of_the_rust_error() {
+    let corpus = corpus();
+    let case = &corpus["sessions"][0];
+    let directory = private_directory();
+    let home = directory.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let gateway = gateway_result(case, &corpus, &home, "http://127.0.0.1:9".into(), Some(b"this is not a policy image")).expect("a gateway that refuses");
+    let failure = gateway.failure.expect("no policy, so a failure");
+    assert!(failure.starts_with("the policy could not be loaded or the run opened (PolicyError: "), "{failure}");
+}
+
+/// A verdict with no code is an error of the receipt writer here, and the governor's failure names `RunError`, where
+/// Python's `core_evidence.receipt_decision` raises a `KeyError`.
+#[test]
+fn a_verdict_that_names_no_code_is_a_run_error() {
+    let verdict = serde_json::json!({"verdict": "refuse", "cause": "out-of-domain"});
+    let refusal = prismpath_hotswap_rs::run_store::receipt_decision(&verdict).expect_err("no code");
+    assert!(refusal.to_string().contains("the verdict has no code"), "{refusal}");
 }

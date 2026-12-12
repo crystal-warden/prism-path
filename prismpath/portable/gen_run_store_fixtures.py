@@ -194,7 +194,7 @@ class Case:
             return run.outcome_of_hook(op["tool_use_id"], op["event"], op["tool"], op.get("failure"))
         if name == "runner":
             return run.outcome_of_runner(op["receipt"], op["image_sha256"], op["profile_sha256"], op["returncode"],
-                                         op.get("timed_out", False))
+                                         op.get("timed_out", False), op.get("tool_use_id"), op.get("command_sha256"))
         if name == "infer":
             return run.infer_outcomes()
         if name == "outcomes":
@@ -391,6 +391,19 @@ def _chained_file_cases(add, sandboxed, profile_sha):
         {"op": "runner", "receipt": 2, "image_sha256": "@image@", "profile_sha256": profile_sha, "returncode": 0},
         {"op": "infer"}, {"op": "infer"}, {"op": "outcomes"}, {"op": "outcome_map"}, {"op": "outcome_counts"},
         {"op": "verify_outcomes"}])
+    plain = {"sandbox_profile": profile_sha, "sandbox_backend": "bwrap", "sandbox_command_sha256": HEX}
+    ran = {"image_sha256": "@image@", "profile_sha256": profile_sha, "returncode": 0}
+    add("the_runners_own_account_of_each_call", "s98", [
+        _append("allow", extras={**plain, "tool_use_id": "toolu_one"}),
+        _append("allow", extras={**plain, "tool_use_id": "toolu_two", "sandbox_command_sha256": HEX_B}),
+        _append("allow", extras=plain), _append("allow", extras={**plain, "tool_use_id": "toolu_four"}),
+        {"op": "runner", "receipt": 0, **ran, "tool_use_id": "toolu_one", "command_sha256": HEX},
+        {"op": "runner", "receipt": 1, **ran, "tool_use_id": "toolu_two", "command_sha256": HEX_B, "returncode": 2},
+        {"op": "runner", "receipt": 0, **ran, "tool_use_id": "toolu_one", "command_sha256": HEX},
+        {"op": "runner", "receipt": 2, **ran, "command_sha256": HEX},
+        {"op": "runner", "receipt": 3, **ran, "tool_use_id": "toolu_four", "command_sha256": "short"},
+        {"op": "runner", "receipt": 3, **ran, "tool_use_id": "bad id", "command_sha256": HEX},
+        {"op": "outcomes"}, {"op": "verify_outcomes"}])
     add("a_runner_that_timed_out_failed", "s94", [
         _append("allow", extras=sandboxed),
         {"op": "runner", "receipt": 0, "image_sha256": "@image@", "profile_sha256": profile_sha, "returncode": 0, "timed_out": True},

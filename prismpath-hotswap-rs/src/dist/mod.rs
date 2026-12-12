@@ -20,17 +20,25 @@
 pub mod envelope;
 pub mod artifact_checks;
 pub mod floor;
+pub mod floor_match;
+pub mod floor_vocabulary;
 pub mod install;
 pub mod pep;
+pub mod rotation;
+pub mod rate_book;
 pub mod state_record;
 pub mod statement;
 pub mod trust;
 pub mod verify;
 pub mod widen;
 
+pub use rotation::{read_rotation, Rotation};
+
+pub use floor_vocabulary::{FLOOR_ALLOWED, FLOOR_BROAD, FLOOR_RATE, FLOOR_UNABLE};
 pub use artifact_checks::{check_policy_core, check_policy_core_of_kind, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
 
 use self::envelope::Envelope;
+use crate::pyval::is_lower_hex;
 use self::verify::PepView;
 use prismpath_rs::canon2::{self, codec, Doc};
 use serde::de::{self, DeserializeOwned};
@@ -50,9 +58,12 @@ pub const REVOKED: &str = "dist:revoked";
 pub const TRUST_REPLAY: &str = "dist:trust-replay";
 pub const TOO_LARGE: &str = "dist:too-large";
 pub const INCOMPLETE: &str = "dist:incomplete";
-pub const SIG_INVALID: &str = "sig:invalid";
-pub const SIG_REVOKED_KEY: &str = "sig:revoked-key";
+pub use crate::flow_authority::{SIG_INVALID, SIG_REVOKED_KEY};
 pub const ROTATION_INVALID: &str = "dist:rotation-invalid";
+/// S5: some counting authority signatures, and fewer than the threshold.
+pub const BELOW_THRESHOLD: &str = "dist:below-threshold";
+/// S2: the most signatures one sealed envelope carries, so the largest authority threshold.
+pub const MAX_THRESHOLD: i64 = 4;
 pub const HATCH_REFUSED: &str = "dist:hatch-refused";
 pub const NOT_STAGED: &str = "dist:not-staged";
 pub const POLICY_LAPSED: &str = "dist:policy-lapsed";
@@ -68,22 +79,17 @@ pub const INSTALL_LOST: &str = "dist:install-lost";
 pub const INSTALL_WIDENED: &str = "dist:install-widened";
 pub const ABOVE_CEILING: &str = "dist:above-ceiling";
 pub const FALLBACK: &str = "dist:fallback";
-pub const FLOOR_ALLOWED: &str = "dist:floor-allowed";
-pub const FLOOR_RATE: &str = "dist:floor-rate";
-pub const FLOOR_BROAD: &str = "dist:floor-broad";
-/// Matched action floor rule that cannot answer because of staleness, spent rate, save error, or runtime mismatch.
-pub const FLOOR_UNABLE: &str = "dist:floor-unable";
 /// IS3: a release on a PEP that does not hold both bounds.
 pub const BOUNDS_MISSING: &str = "dist:bounds-missing";
 /// D2: a dev build is the cargo feature `dev-hatches`, off by default, and no environment or setting makes one.
 pub const DEV_BUILD: bool = cfg!(feature = "dev-hatches");
 /// Every cause this module reports itself, each a registered name (`tests` checks the registry).
-pub const CAUSES: [&str; 35] = [
+pub const CAUSES: [&str; 36] = [
     BAD_FORMAT, NOT_CANONICAL, UNKNOWN_KEY, TARGET_MISMATCH, BODY_MISMATCH, SEQ_REPLAY, NOT_YET_VALID,
     EXPIRED, REVOKED, TRUST_REPLAY, TOO_LARGE, INCOMPLETE, SIG_INVALID, SIG_REVOKED_KEY, ROTATION_INVALID,
     HATCH_REFUSED, NOT_STAGED, POLICY_LAPSED, FLOOR_LOST, HELD, WIDENING_UNSIGNED, LEGACY_REFUSED, STATE_INVALID,
     SIDECAR_MISSING, SIDECAR_MISMATCH, RECONCILING, INSTALL_LOST, INSTALL_WIDENED, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED,
-    FLOOR_RATE, FLOOR_BROAD, FLOOR_UNABLE, BOUNDS_MISSING,
+    FLOOR_RATE, FLOOR_BROAD, FLOOR_UNABLE, BOUNDS_MISSING, BELOW_THRESHOLD,
 ];
 
 /// E1 `seq`, and every integer the format carries: canon/2's exact range.
@@ -171,10 +177,6 @@ pub fn load<T: DeserializeOwned>(raw: &[u8], what: &str) -> Result<T, Refused> {
 
 // ------------------------------------------------------------------ the value forms
 
-pub fn is_hex64(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 pub fn is_stream(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'/' | b'-'))
@@ -216,7 +218,7 @@ impl Hex64 {
 impl TryFrom<String> for Hex64 {
     type Error = String;
     fn try_from(text: String) -> Result<Hex64, String> {
-        if is_hex64(&text) {
+        if is_lower_hex(&text, 64) {
             Ok(Hex64(text))
         } else {
             Err(format!("{text:?} is not 64 lower case hex digits"))
@@ -443,7 +445,6 @@ fixed_string!(
     /// AF10: the layout document a table kind is built with, and AF8 the rate counts (`floor`).
     LayoutFormat = "prismpath.dist-layout/1"
 );
-fixed_string!(RatesFormat = "prismpath.dist-rates/1");
 fixed_string!(PendingInstallFormat = "prismpath.dist-install-pending/1");
 fixed_string!(
     /// The enforcement point's durable documents (`pep`), each written whole.
@@ -878,16 +879,6 @@ pub struct Revocation {
     pub policies: SortedSet<Hex64>,
 }
 
-/// Section 11: a rotation, the new public key in `add` and the key id it retires, or none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Rotation {
-    pub add: Hex64,
-    pub encoding: Canon2Tag,
-    pub format: RotationFormat,
-    pub retire: MaybeHex64,
-}
-
 /// K7: a controller key statement, the controller's public key in `key`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -939,10 +930,6 @@ pub fn read_revocation(body: &[u8]) -> Result<Revocation, Refused> {
         return Err(Refused::new(TOO_LARGE, "a revocation list beyond 64 entries or 16 streams")); // R7
     }
     Ok(doc)
-}
-
-pub fn read_rotation(body: &[u8]) -> Result<Rotation, Refused> {
-    load(body, "rotation body")
 }
 
 /// K7: a controller key statement, its key 64 lower case hex digits.

@@ -20,8 +20,11 @@ Design:
     model is tiny). Any modality encoder satisfying the contract can feed the same
     gate (e.g. a traffic encoder for network flows).
   * CORPUS = embeddings.npy + meta.json under a directory you choose. Records are
-    {"action", "confidence", "key", "description"}; legacy field names
-    ("recommended_action"/"alert_key") are migrated on load.
+    {"action", "confidence", "key", "description", "added_at", "last_used", "policy_hash"};
+    legacy field names ("recommended_action"/"alert_key") are migrated on load. An entry with
+    no `added_at` is expired.
+  * EXPIRY AND SIZE. An entry is reused only while it is younger than the time to live, was decided
+    under the policy in force, and is inside the size cap (least recently used goes first).
   * The gate is two thresholds, both must pass: similarity (is this the same
     situation?) and stored confidence (was the prior verdict trustworthy?).
 
@@ -35,6 +38,7 @@ import json
 import os
 import random
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, List, Optional
@@ -43,6 +47,13 @@ DEFAULT_THRESHOLD = float(os.environ.get("PREFILTER_THRESHOLD", "0.97"))
 DEFAULT_MIN_CONF = float(os.environ.get("PREFILTER_MIN_CONF", "0.8"))
 EMBED_MODEL = os.environ.get("PREFILTER_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 EMBED_DEVICE = os.environ.get("PREFILTER_EMBED_DEVICE", "cuda")  # cuda|cpu; OOM -> cpu
+# An entry is reused for a week by default, long enough to pay for itself on a steady alert stream and
+# short enough that a verdict nobody has re-checked does not live forever. Zero turns expiry off, and it
+# only ever turns off when someone says so.
+DEFAULT_TTL_SECONDS = 7 * 24 * 3600
+# The corpus is a flat array searched on every lookup, so it needs a ceiling. The least recently used
+# entry goes first, which keeps the situations that keep recurring.
+DEFAULT_MAX_ENTRIES = 10000
 
 _model = None
 
@@ -96,6 +107,24 @@ def _migrate(record: dict) -> dict:
     return record
 
 
+def _setting_number(explicit, env_name: str, default, minimum: float, name: str) -> float:
+    """A numeric setting: explicit argument, then environment variable, then default. A value below
+    `minimum` or one that is not a number is an error, so a typo cannot silently switch a safety
+    rule off."""
+    raw = explicit
+    if raw is None:
+        raw = os.environ.get(env_name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a number, got {raw!r}") from None
+    if not value >= minimum:                 # also refuses nan
+        raise ValueError(f"{name} must be at least {minimum}, got {raw!r}")
+    return value
+
+
 def match_arrays(vec, emb, records: list,
                  threshold: float, min_conf: float):
     """Pure-array form of the gate - for offline sweeps over thresholds/corpora
@@ -140,8 +169,18 @@ class PrefilterCache:
     """
 
     def __init__(self, dir_path, threshold: float = None, min_conf: float = None,
-                 embed_fn: Callable[[List[str]], Any] = None):
+                 embed_fn: Callable[[List[str]], Any] = None, ttl_seconds: float = None,
+                 max_entries: int = None, clock: Callable[[], float] = None):
+        """`ttl_seconds` is how long an entry may be reused (default one week, 0 means never expires, and
+        0 must be asked for). `max_entries` caps the corpus (default 10000; the least recently used entry
+        is removed when it is full). `clock` returns seconds since the epoch and exists so tests can fix
+        the time. Both settings also read PREFILTER_TTL_SECONDS and PREFILTER_MAX_ENTRIES."""
         self.dir = Path(dir_path).expanduser()
+        self.ttl_seconds = _setting_number(ttl_seconds, "PREFILTER_TTL_SECONDS", DEFAULT_TTL_SECONDS, 0.0,
+                                           "ttl_seconds")
+        self.max_entries = int(_setting_number(max_entries, "PREFILTER_MAX_ENTRIES", DEFAULT_MAX_ENTRIES, 1.0,
+                                               "max_entries"))
+        self.clock = clock or time.time
         tuned = self._load_tuning()
         self.threshold, self._threshold_source = self._resolve(
             threshold, "PREFILTER_THRESHOLD", tuned.get("threshold"), 0.97)
@@ -215,28 +254,58 @@ class PrefilterCache:
     def embed(self, texts: List[str]):
         return self.embed_fn(list(texts))
 
-    def _eligible(self, record: dict, policy_hash: Optional[str]) -> bool:
-        """An entry may be reused unless it is quarantined (a shadow-sample found it drifting) or it was
-        learned under a DIFFERENT policy hash than the current one - a policy/flow edit thereby
-        auto-invalidates stale verdicts. Unversioned (policy_hash=None) entries are always eligible, so
-        existing corpora and callers that don't version keep working unchanged."""
+    def _expired(self, record: dict, now: float) -> bool:
+        """True when the entry may not be reused for age. An entry with no usable `added_at` (a corpus
+        written before entries carried one) counts as expired even with expiry off, because nothing says
+        how old it is, so it is decided again and replaced rather than trusted. An entry stamped in the
+        future is expired too, since the clock that wrote it cannot be trusted."""
+        added_at = record.get("added_at")
+        if isinstance(added_at, bool) or not isinstance(added_at, (int, float)):
+            return True
+        age = now - float(added_at)
+        if age < 0:
+            return True
+        return self.ttl_seconds > 0 and age > self.ttl_seconds
+
+    @staticmethod
+    def _other_policy(record: dict, policy_hash: Optional[str]) -> bool:
+        """True when a policy is in force and the entry was not decided under it. An entry that records
+        no policy cannot show it was, so it does not count as matching. With no policy in force (a
+        caller that does not version) nothing is compared."""
+        return policy_hash is not None and record.get("policy_hash") != policy_hash
+
+    def _eligible(self, record: dict, policy_hash: Optional[str], now: float) -> bool:
+        """An entry may be reused unless it is quarantined (a shadow-sample found it drifting), it is older
+        than the time to live, or it was decided under a different policy hash than the one in force, so a
+        policy or flow edit invalidates every earlier verdict whatever the time to live."""
         if record.get("quarantined"):
             return False
-        if policy_hash is not None and record.get("policy_hash") not in (None, policy_hash):
+        if self._expired(record, now):
             return False
-        return True
+        return not self._other_policy(record, policy_hash)
 
-    def match(self, vec, policy_hash: Optional[str] = None):
-        """Cosine-match a pre-embedded vector against the ELIGIBLE corpus (non-quarantined, matching
-        policy). Returns (hit, record|None, similarity). A hit requires similarity >= threshold AND the
-        matched record's confidence >= min_conf."""
+    def _match_index(self, vec, policy_hash: Optional[str] = None):
+        """(hit, record, similarity, row index of the record in the corpus or None)."""
         emb, meta = self.load()
         if emb.shape[0] == 0:
-            return False, None, 0.0
-        eligible_indices = [record_index for record_index, meta_item in enumerate(meta) if self._eligible(meta_item, policy_hash)]
+            return False, None, 0.0, None
+        now = self.clock()
+        eligible_indices = [record_index for record_index, meta_item in enumerate(meta)
+                            if self._eligible(meta_item, policy_hash, now)]
         if not eligible_indices:
-            return False, None, 0.0
-        return match_arrays(vec, emb[eligible_indices], [meta[record_index] for record_index in eligible_indices], self.threshold, self.min_conf)
+            return False, None, 0.0, None
+        hit, record, similarity = match_arrays(vec, emb[eligible_indices],
+                                               [meta[record_index] for record_index in eligible_indices],
+                                               self.threshold, self.min_conf)
+        best_row = next(record_index for record_index in eligible_indices if meta[record_index] is record)
+        return hit, record, similarity, best_row
+
+    def match(self, vec, policy_hash: Optional[str] = None):
+        """Cosine-match a pre-embedded vector against the ELIGIBLE corpus (not quarantined, not expired,
+        decided under the policy in force). Returns (hit, record|None, similarity). A hit requires
+        similarity >= threshold AND the matched record's confidence >= min_conf."""
+        hit, record, similarity, _row = self._match_index(vec, policy_hash)
+        return hit, record, similarity
 
     def lookup(self, doc: str, policy_hash: Optional[str] = None, sample_rate: float = 0.0,
                rng=None) -> CacheResult:
@@ -244,10 +313,23 @@ class PrefilterCache:
         flagged `shadow` with that probability - reuse it AND run the real adjudicator, then call
         `record_shadow()`. The returned `vector` is reusable by `learn()`."""
         vec = self.embed([doc])[0]
-        hit, record, sim = self.match(vec, policy_hash=policy_hash)
+        hit, record, sim, row = self._match_index(vec, policy_hash=policy_hash)
+        if hit:
+            self._touch(row, record)
         rng_inst = rng if rng is not None else random   # `rng or random` would swallow a seeded Random(0)-ish
         shadow = bool(hit and sample_rate > 0 and rng_inst.random() < sample_rate)
         return CacheResult(hit=hit, record=record, similarity=sim, vector=vec, shadow=shadow)
+
+    def _touch(self, row: int, record: dict) -> None:
+        """Note that a hit used this entry just now, so the size cap removes the entry used longest ago.
+        The corpus may have changed since the match, so the row is checked against what was matched and
+        left alone if it moved."""
+        with self._lock():
+            emb, meta = self.load()
+            if row >= len(meta) or meta[row] != record:
+                return
+            meta[row]["last_used"] = self.clock()
+            self._save(emb, meta)
 
     # --- the learning loop --------------------------------------------------------
     def learn(self, vec_or_doc, action: str, confidence: float,
@@ -267,18 +349,50 @@ class PrefilterCache:
             vec = vec_or_doc
         vec = _normalize(vec)
         with self._lock():
+            now = self.clock()
             emb, meta = self.load()
+            emb, meta = self._without_dead(emb, meta, policy_hash, now)
             emb = vec.reshape(1, -1) if emb.shape[0] == 0 else np.vstack([emb, vec.reshape(1, -1)])
             rec = {
                 "action": action,
                 "confidence": float(confidence) if confidence is not None else 0.0,
                 "key": key,
                 "description": description,
+                "added_at": now,
+                "last_used": now,
             }
             if policy_hash is not None:
                 rec["policy_hash"] = policy_hash
             meta.append(rec)
+            emb, meta = self._within_cap(emb, meta)
             self._save(emb, meta)
+
+    def _without_dead(self, emb, meta: list, policy_hash: Optional[str], now: float):
+        """Drop the entries that can never be reused, so a verdict that was decided again replaces the
+        one it outlived. A quarantined entry stays as evidence until the size cap takes it."""
+        keep = [row for row, meta_item in enumerate(meta)
+                if meta_item.get("quarantined") or not (self._expired(meta_item, now)
+                                                        or self._other_policy(meta_item, policy_hash))]
+        if len(keep) == len(meta):
+            return emb, meta
+        return emb[keep], [meta[row] for row in keep]
+
+    def _within_cap(self, emb, meta: list):
+        """Remove the least recently used entries until at most `max_entries` remain. Ties go to the
+        entry nearer the front of the corpus, which is the older one."""
+        def last_used(row: int) -> float:
+            record = meta[row]
+            for field_name in ("last_used", "added_at"):
+                value = record.get(field_name)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    return float(value)
+            return float("-inf")
+        excess = len(meta) - self.max_entries
+        if excess <= 0:
+            return emb, meta
+        removed = set(sorted(range(len(meta)), key=lambda row: (last_used(row), row))[:excess])
+        keep = [row for row in range(len(meta)) if row not in removed]
+        return emb[keep], [meta[row] for row in keep]
 
     def _lock(self):
         """Advisory cross-process lock over the corpus (POSIX flock; a no-op where unavailable)."""
@@ -421,6 +535,7 @@ class PrefilterCache:
                 "dim": int(emb.shape[1]) if emb.shape[0] else 0,
                 "by_action": actions,
                 "threshold": self.threshold, "min_conf": self.min_conf,
+                "ttl_seconds": self.ttl_seconds, "max_entries": self.max_entries,
                 "threshold_source": self._threshold_source,
                 "min_conf_source": self._min_conf_source,
                 "dir": str(self.dir)}

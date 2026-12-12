@@ -83,18 +83,7 @@ prismpath-ebpf/net_from_policy.py | name | image:not-the-source | an audit reaso
 prismpath-ebpf/net_swap.py | name | envelope:missing | the eBPF tooling names the cause its refusal reports, outside the generated header
 prismpath-hotswap-rs/src/agent/answer.rs | name | agent:hook-error | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
 prismpath-hotswap-rs/src/agent/answer.rs | name | agent:sandbox-unavailable | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/home.rs | name | dist:expired | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/home.rs | name | dist:not-yet-valid | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
 prismpath-hotswap-rs/src/agent/home.rs | name | image:sha256-mismatch | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/home.rs | name | sig:invalid | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/floor.rs | name | dist:floor-allowed | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/floor.rs | name | dist:floor-rate | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/floor.rs | name | dist:floor-unable | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/follower.rs | name | dist:expired | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/follower.rs | name | dist:floor-lost | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/follower.rs | name | dist:policy-lapsed | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/follower.rs | name | dist:revoked | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
-prismpath-hotswap-rs/src/agent/follower.rs | name | dist:unknown-key | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
 prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:field-index-oob | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
 prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:unknown-op | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
 prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:unknown-type | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
@@ -119,17 +108,17 @@ prismpath-hotswap-rs/src/core_image/policy.rs | name | policy:unreadable | the c
 prismpath/portable/gen_run_store_fixtures.py | name | route:contract-violation | a corpus generator that spells the cause it records for the Rust replay
 prismpath/portable/gen_run_store_fixtures.py | name | route:no-matching-edge | a corpus generator that spells the cause it records for the Rust replay
 prismpath-hotswap-rs/src/dist/floor.rs | name | route:no-matching-edge | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/floor_vocabulary.rs | name | dist:floor-allowed | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/floor_vocabulary.rs | name | dist:floor-broad | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/floor_vocabulary.rs | name | dist:floor-rate | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/floor_vocabulary.rs | name | dist:floor-unable | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:above-ceiling | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:bad-format | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:body-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:bounds-missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:expired | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:fallback | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-allowed | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-broad | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-lost | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-rate | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-unable | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:hatch-refused | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:held | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:incomplete | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -141,6 +130,7 @@ prismpath-hotswap-rs/src/dist/mod.rs | name | dist:not-yet-valid | the Rust enfo
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:policy-lapsed | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:reconciling | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:revoked | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:below-threshold | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:rotation-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:seq-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:target-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -149,8 +139,6 @@ prismpath-hotswap-rs/src/dist/mod.rs | name | dist:trust-replay | the Rust enfor
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:unknown-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:widening-unsigned | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | fleet:state-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | spiral:sidecar-hash-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | spiral:sidecar-missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/flow_authority.rs | name | flow:sha256-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -216,13 +204,12 @@ prismpath/agent/mcp_proxy.py | name | dist:floor-rate | the module that raises t
 prismpath/agent/rules.py | name | route:contract-violation | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/rules.py | name | route:no-matching-edge | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/sandbox_hook.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath-hotswap-rs/src/sandbox/hook.rs | name | agent:sandbox-unavailable | the Rust port of sandbox_hook names the refusal where it is raised, as the Python module does
 prismpath/canon.py | name | document:not-canonical | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-hash-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/cli.py | name | dist:bad-format | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/distribution/cli.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/distribution/cli.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust_cli.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust_cli.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | dist:held | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | dist:reconciling | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -278,7 +265,7 @@ prismpath/distribution/kinds.py | name | image:sha256-mismatch | the distributio
 prismpath/distribution/kinds.py | name | packing:unknown-profile | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/kinds.py | name | policy:out-of-domain | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/kinds.py | name | policy:unreadable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/distribution/pep.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep_start.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/pep_commit.py | name | dist:floor-lost | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/pep_commit.py | name | dist:held | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/pep_commit.py | name | dist:incomplete | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -306,6 +293,7 @@ prismpath/distribution/seal.py | name | dist:target-mismatch | the distribution 
 prismpath/distribution/seal.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/seal.py | name | policy:unreadable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/state_record.py | name | fleet:state-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | dist:below-threshold | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/trust.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/trust.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/trust.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -440,6 +428,10 @@ prismpath/portable/gen_distribution_corpus.py | name | sig:revoked-key | a corpu
 prismpath/portable/gen_distribution_corpus.py | name | dist:above-ceiling | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_distribution_corpus.py | name | dist:floor-broad | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_distribution_corpus.py | name | dist:floor-unable | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:below-threshold | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:rotation-invalid | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:unknown-key | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:install-widened | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:widening-unsigned | a corpus generator that writes the cause into frozen fixture bytes

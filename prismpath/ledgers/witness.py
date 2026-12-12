@@ -35,6 +35,10 @@ What a cosignature proves and what it does not. It proves that the holder of the
 this hash, signed by that instance key, and that the statement extended every earlier one it cosigned for that
 signer and log. It does not prove the receipts are complete. A deployment can leave a decision out before it signs
 a root, and no signature, anchor or witness can show what was never recorded.
+
+For the shell commands the per call sandbox's runner ran, the runner's own reports are a second record held against the
+receipts at verify (`prismpath/ledgers/run_observer.py`), which shows a command the runner ran with no receipt. It does
+not show a command run outside the runner.
 """
 from __future__ import annotations
 

@@ -28,7 +28,7 @@ COPIES = {
                                                     "locked_flows", "merkle_consistency", "merkle_stream",
                                                     "parse_limits", "predicates", "reach", "reading", "rules_source",
                                                     "safety"]),
-    "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["agent_proxies", "core_image", "distribution",
+    "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["agent_proxies", "core_image", "distribution", "edit_reader",
                                                             "floor_trail", "gateway", "home_generation", "hook_io",
                                                             "host_trace", "hotswap", "install_larger",
                                                             "merkle_consistency", "merkle_stream", "profile",

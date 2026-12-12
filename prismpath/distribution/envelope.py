@@ -275,6 +275,27 @@ def seal(envelope_bytes: bytes, signers: Iterable[Any]) -> bytes:
     return seal_entries(raw, [(kid.hex(), signature) for kid, signature in entries])
 
 
+def cosign(sealed: bytes, signers: Iterable[Any]) -> bytes:
+    """S2, S4: `sealed` with an entry added for each signer, so a threshold above one is met one key at a time. The
+    envelope bytes and the entries it holds are kept as they are. Refuses no signer, a key that has already signed,
+    a key given twice, and more than four entries in all."""
+    from prismpath.onion import keys
+    keys.require()
+    envelope_bytes, held = unseal(sealed)
+    message = signed_message(envelope_bytes)
+    entries = [(bytes.fromhex(kid), signature) for kid, signature in held]
+    added = []
+    for private in signers:
+        signer = keys.as_signer(private)
+        added.append((bytes.fromhex(key_id(signer.public_raw)), signer.sign(message)))
+    _require(bool(added), "no signer to add")
+    entries += added
+    _require(len({entry[0] for entry in entries}) == len(entries), "a key signs twice")
+    _require(len(entries) <= MAX_ENTRIES, f"{len(entries)} signers")
+    entries.sort()
+    return seal_entries(envelope_bytes, [(kid.hex(), signature) for kid, signature in entries])
+
+
 def seal_entries(envelope_bytes: bytes, entries: Sequence[Tuple[str, bytes]]) -> bytes:
     """The S2 byte layout of `entries` as given, (key id hex, 64 byte signature), then `envelope_bytes`, with no
     check. The writer's last step, and how a test writes a container `unseal` refuses."""

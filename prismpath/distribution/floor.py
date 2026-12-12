@@ -51,9 +51,9 @@ from prismpath import canon
 from prismpath.distribution import kinds
 from prismpath.distribution.floor_ask import SILENT, Answer, ask
 from prismpath.distribution.floor_book import Book
-from prismpath.distribution.floor_image import Table, read_table
+from prismpath.distribution.floor_image import Table, constant_value, read_table
 from prismpath.distribution.floor_layout import layout_body, read_layout
-from prismpath.distribution.floor_match import matched_action_rule
+from prismpath.distribution.floor_match import deciding_core_rule, matched_action_rule
 from prismpath.distribution.floor_narrow import (
     can_escalate, floor_rules, narrow, narrow_core, narrow_table, needs_answer_rate, zone_problem)
 from prismpath.distribution.floor_purpose import (
@@ -92,6 +92,6 @@ __all__ = ["read_layout", "layout_body", "narrow", "narrow_core", "narrow_table"
            "UNBOUND", "UNABLE", "PURPOSES", "UNABLE_REASONS", "UNABLE_INDEPENDENT_STALE", "UNABLE_RATE_SPENT",
            "UNABLE_SAVE_FAILED", "UNABLE_ZONE_UNKNOWN", "UNABLE_RUNTIME_MISMATCH", "UNABLE_ESCALATION_UNANSWERED",
            "floor_rules", "default_purposes", "purpose_problem", "rule_purpose", "requester_notice",
-           "log_unable_warning", "matched_action_rule", "ALLOW", "ESCALATE", "REFUSE", "ANSWER_LIFE", "MAX_OPEN",
+           "log_unable_warning", "matched_action_rule", "deciding_core_rule", "constant_value", "ALLOW", "ESCALATE", "REFUSE", "ANSWER_LIFE", "MAX_OPEN",
            "MAX_RULES", "ROLES", "REQUEST_HOST", "LAYOUT_FORMAT", "RATES_FORMAT", "RECEIPT_FORMAT", "Table",
            "read_table", "zone_problem", "can_escalate"]

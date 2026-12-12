@@ -14,6 +14,7 @@ from prismpath import canon
 from prismpath.distribution import envelope as env
 from prismpath.distribution import kinds
 from prismpath.distribution.kinds import Refused, Verdict, is_hex64, is_int
+from prismpath.ports.target import Adapter
 
 RECORD_FORMAT = "prismpath.dist-install/1"
 STAGED_FORMAT = "prismpath.dist-install-staged/1"
@@ -310,13 +311,13 @@ def anchor_part(install_keys: Sequence[bytes], *, threshold: int, operators: Seq
             "operators": sorted(bytes(one).hex() for one in operators), "seq": seq, "threshold": threshold}
 
 
-def domain_document(adapter) -> bytes:
+def domain_document(adapter: Adapter) -> bytes:
     """CL4, P4: the reading domain the PEP was built with, as canon/2 bytes. A kind that registered a domain document
     names it (`TargetKind.domain_document`): on `agent` it is the values the classifier produces for each category,
     on `gateway` the classes its reading gives. On a kind that cannot decide it is the layout the PEP was built for,
     the adapter's `layout` document, which on `host` is the qualification envelope's fields. An adapter may name its
     own with `domain`."""
-    own = getattr(adapter, "domain", None)
+    own = adapter.domain
     if own is not None:
         return bytes(own)
     kind = adapter.kind
@@ -325,14 +326,14 @@ def domain_document(adapter) -> bytes:
     if registered is not None and registered.domain_document is not None:
         doc = registered.domain_document()
     elif registered is not None and registered.needs_qualification:
-        qualification = getattr(adapter, "qualification", None) or {}
+        qualification = adapter.qualification or {}
         doc = {"kind": kind, "fields": dict(qualification.get("fields") or {})}
     else:
-        doc = {"kind": kind, "layout": getattr(adapter, "layout", None)}
+        doc = {"kind": kind, "layout": adapter.layout}
     return canon.canon2_bytes(doc)
 
 
-def domain_sha256(adapter) -> str:
+def domain_sha256(adapter: Adapter) -> str:
     return canon.sha256_hex(domain_document(adapter))
 
 
@@ -343,5 +344,6 @@ def kind_domain_sha256(kind: str) -> Optional[str]:
     registered = kinds.KINDS.get(kind)
     if registered is None or registered.domain_document is None:
         return None
-    from types import SimpleNamespace
-    return domain_sha256(SimpleNamespace(kind=kind))
+    probe = Adapter()                    # a real adapter that names only its kind, so it reads every default
+    probe.kind = kind
+    return domain_sha256(probe)

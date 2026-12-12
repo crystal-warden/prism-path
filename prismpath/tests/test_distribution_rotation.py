@@ -141,7 +141,7 @@ def test_a_commit_refuses_a_release_without_a_counting_signature(enforcement_poi
     """C3, S5: the commit checks the staged release's signatures again, so one whose key was retired after staging
     is never made active, even when nothing dropped it on the way."""
     enforcement_point.stage(OLD, signer="A")
-    monkeypatch.setattr(enforcement_point.pep, "_drop_fallen_staged", lambda: None)
+    monkeypatch.setattr(enforcement_point.pep.staging, "drop_fallen_staged", lambda: None)
     enforcement_point.rotate(1, add="B", retire="A")
     record = _read(enforcement_point, enforcement_point.pep.commit(_dist.STREAM, 1, H(OLD)))
     assert record.cause == "sig:revoked-key" and enforcement_point.pep.state() == "no-policy" and enforcement_point.pep.staged is None

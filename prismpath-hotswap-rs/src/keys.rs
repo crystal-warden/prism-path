@@ -14,7 +14,6 @@
 //! Anything that signs does so through the [`Signer`] port, so a key held by a signer daemon can stand where
 //! a key read from a file does.
 
-use crate::dist::pep::{pem_private_blocks, pkcs8_seed, PKCS8_ED25519};
 use crate::sha256_hex;
 use ed25519_dalek::{Signer as DalekSigner, SigningKey};
 use std::fmt;
@@ -160,6 +159,108 @@ pub fn private_pem(seed: &[u8; 32]) -> String {
     text.push_str(PEM_END);
     text.push('\n');
     text
+}
+
+/// The DER of a PKCS8 Ed25519 private key before its 32 byte seed (RFC 8410).
+pub(crate) const PKCS8_ED25519: [u8; 16] = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+
+/// Where `needle` first starts in `haystack`.
+pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|window| window == needle)
+}
+
+/// The DER of each `PRIVATE KEY` block of a PEM text, each block read on its own, so a private key block
+/// beside a public one is still found. A `-----BEGIN` with no label line or no matching end line is passed
+/// over and the scan goes on after it, so it hides no block that follows. The header lines of RFC 1421 a
+/// block may open with, up to the blank line after them, are skipped, and whitespace in the base64 is too.
+pub(crate) fn pem_private_blocks(text: &[u8]) -> Vec<Vec<u8>> {
+    const BEGIN: &[u8] = b"-----BEGIN ";
+    const DASHES: &[u8] = b"-----";
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = find(rest, BEGIN) {
+        let after = &rest[start + BEGIN.len()..];
+        let next = &rest[start + 1..]; // where the scan goes on when this is no block
+        let Some(label_end) = find(after, DASHES).filter(|end| !after[..*end].contains(&b'\n')) else {
+            rest = next;
+            continue;
+        };
+        let label = &after[..label_end];
+        let body = &after[label_end + DASHES.len()..];
+        let end_marker = [b"-----END ".as_slice(), label, DASHES].concat();
+        let Some(end) = find(body, &end_marker) else {
+            rest = next;
+            continue;
+        };
+        if label.ends_with(b"PRIVATE KEY") {
+            if let Some(der) = base64_decode(&pem_base64(&body[..end])) {
+                out.push(der);
+            }
+        }
+        rest = &body[end + end_marker.len()..];
+    }
+    out
+}
+
+/// The base64 of a PEM block's body: its RFC 1421 header lines, when its first line is one, are dropped up to
+/// and with the blank line that ends them, and every whitespace byte is dropped.
+fn pem_base64(body: &[u8]) -> Vec<u8> {
+    let lines: Vec<&[u8]> = body.split(|byte| *byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line)).collect();
+    let first = lines.iter().position(|line| !line.iter().all(u8::is_ascii_whitespace)).unwrap_or(lines.len());
+    let headed = lines.get(first).is_some_and(|line| line.contains(&b':'));
+    let from = if headed {
+        lines[first..].iter().position(|line| line.iter().all(u8::is_ascii_whitespace)).map_or(lines.len(), |blank| first + blank + 1)
+    } else {
+        first
+    };
+    lines[from.min(lines.len())..].concat().into_iter().filter(|byte| !byte.is_ascii_whitespace()).collect()
+}
+
+/// The seed of a PKCS8 Ed25519 private key (RFC 8410), version 1, or version 2 with its public key after it.
+pub(crate) fn pkcs8_seed(der: &[u8]) -> Option<[u8; 32]> {
+    let v1 = der.len() == 48 && der[..16] == PKCS8_ED25519;
+    let mut v2_head = PKCS8_ED25519;
+    v2_head[1] = 0x51;
+    v2_head[4] = 0x01;
+    let v2 = der.len() == 83 && der[..16] == v2_head && der[48..51] == [0x81, 0x21, 0x00];
+    if !(v1 || v2) {
+        return None;
+    }
+    let seed: [u8; 32] = der[16..48].try_into().ok()?;
+    if v2 && SigningKey::from_bytes(&seed).verifying_key().to_bytes()[..] != der[51..] {
+        return None;
+    }
+    Some(seed)
+}
+
+/// Standard base64 with padding, or None.
+fn base64_decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    let value = |byte: u8| match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks(4) {
+        let pad = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
+        if pad > 2 {
+            return None;
+        }
+        let mut word = 0u32;
+        for byte in &chunk[..4 - pad] {
+            word = word << 6 | u32::from(value(*byte)?);
+        }
+        word <<= 6 * pad as u32;
+        let three = [(word >> 16) as u8, (word >> 8) as u8, word as u8];
+        out.extend_from_slice(&three[..3 - pad]);
+    }
+    Some(out)
 }
 
 /// The key in the first private key block of a PEM file, or `None` for a file with no such block, a block

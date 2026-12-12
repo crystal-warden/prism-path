@@ -15,8 +15,10 @@ mod installs;
 
 use dist::*;
 use installs::*;
+use prismpath_hotswap_rs::host_io;
 use prismpath_hotswap_rs::dist::install::{self, SetKind};
-use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::StateRecord;
 use prismpath_hotswap_rs::dist::{ArtifactKind, Hex64};
 use serde_json::{json, Value};
@@ -391,7 +393,7 @@ fn case_333_a_set_in_force_after_a_late_failed_write_makes_its_event() {
             (event, cause) = ("install-applied", None);
         }
         // the first write of install/staged.json stages the statement, the second drops it after the record is durable
-        install::fault::fail_write("install/staged.json", 2);
+        host_io::fault::fail_write("install/staged.json", 2);
         let failed = pairs.iter().map(|(sealed, body)| enforcement_point.pep.stage(sealed, body)).any(|res| res.is_err());
         assert!(failed, "{applied} {then}");
         assert_eq!(enforcement_point.held(FALLBACK).is_some(), applied == "widening", "{applied} {then}");
@@ -424,7 +426,7 @@ fn case_335_a_record_whose_counter_write_fails_is_not_sent() {
     sent.push(enforcement_point.read(&beat).counter);
     enforcement_point.pep.drain();
 
-    install::fault::fail_write("counter.json", 1);
+    host_io::fault::fail_write("counter.json", 1);
     assert!(enforcement_point.pep.record("beat", None).is_err());
     assert!(enforcement_point.pep.drain().is_empty());
 
@@ -556,4 +558,78 @@ fn case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling
     // 5. Control: fresh PEP with no ceiling and intact record still accepts a bare anchor (P4).
     let mut fresh = Installer::plain("si_nopart_fresh", 2);
     assert_eq!(provision(&mut fresh, &bare).unwrap().event, "provisioned");
+}
+
+/// Every copy of the rate book under `dir`, found by name so the test needs no copy path of its own.
+fn rate_book_copies(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(rate_book_copies(&path));
+        } else if path.file_name().is_some_and(|name| name == "rates.json") {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// The floor's override is allowed while the rate has room, and the release decides once it is spent.
+fn floor_allows_override(enforcement_point: &mut Installer) -> bool {
+    let decision = enforcement_point.pep.decide_request(Some(&request([3, 4, 1, 0])), || "release").unwrap();
+    match decision.basis {
+        Some("floor") => true,
+        _ => {
+            assert_eq!(decision.floor_unable.expect("a spent rate says so").reason, "rate_spent");
+            false
+        }
+    }
+}
+
+/// case_377: SI11, AF8. The floor's rate of one override in 600 seconds is spent. With every copy of the rate counts
+/// removed, and then damaged, the call after each is not allowed by the floor again.
+#[test]
+fn case_377_lost_rate_counts_of_a_host_floor_start_spent() {
+    let mut enforcement_point = Installer::new("lost_rates", 2);
+    enforcement_point.send(&ceiling_set(&[&good_table(), &image(5)], &SetArgs { widens: false, ..seq(1) }));
+    enforcement_point.send(&floor_set(&good_table(), &SetArgs { rate: Some((1, 600)), ..seq(1) }));
+    assert_eq!(enforcement_point.commit(&image(5), &at(1)).event, "committed");
+    let copies = rate_book_copies(&enforcement_point.dist());
+    assert!(!copies.is_empty(), "applying a rated floor writes the first book (SI11)");
+    assert!(floor_allows_override(&mut enforcement_point), "the first override is within the rate");
+    assert!(!floor_allows_override(&mut enforcement_point), "the second is past it");
+    for how in ["removed", "damaged"] {
+        for path in &copies {
+            if how == "removed" {
+                std::fs::remove_file(path).unwrap();
+            } else {
+                std::fs::write(path, b"not a rate book").unwrap();
+            }
+        }
+        assert!(!floor_allows_override(&mut enforcement_point), "a book {how} gives back no allow");
+    }
+}
+
+/// case_377: SI11, AF8. One format name, one shape. The members `answers` and `open` beside `rules` read, and the
+/// override Python counted is counted in Rust.
+#[test]
+fn case_377_a_book_a_python_enforcement_point_wrote_is_read_as_python_reads_it() {
+    use prismpath_hotswap_rs::dist::rate_book::Book;
+    let mut enforcement_point = Installer::new("python_shape_rates", 2);
+    enforcement_point.send(&ceiling_set(&[&good_table(), &image(5)], &SetArgs { widens: false, ..seq(1) }));
+    enforcement_point.send(&floor_set(&good_table(), &SetArgs { rate: Some((1, 600)), ..seq(1) }));
+    assert_eq!(enforcement_point.commit(&image(5), &at(1)).event, "committed");
+    let copies = rate_book_copies(&enforcement_point.dist());
+    // the book as Python writes it with one override spent in a window of this PEP's time
+    let start = enforcement_point.now.get();
+    let book = json!({"answers": [0, 0], "encoding": "canon/2", "format": "prismpath.dist-rates/1", "open": [],
+                      "rules": {"policy.ppt:0": [start, 1]}});
+    let raw = prismpath_rs::canon2::write_json(&book).unwrap();
+    for path in &copies {
+        std::fs::write(path, &raw).unwrap();
+    }
+    assert!(!floor_allows_override(&mut enforcement_point), "the override Python counted is counted in Rust");
+    let loaded = Book::load([copies[0].display().to_string(), copies[copies.len() - 1].display().to_string()]);
+    assert!(!loaded.is_lost());
+    assert_eq!(loaded.counted("policy.ppt:0"), Some((start, 1)));
 }

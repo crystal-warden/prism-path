@@ -113,8 +113,9 @@ enum
  *  proposer's, which no floor rule may test (AF10). */
 int PP_Kernel_FieldRole(int Field, uint32_t MonitorStale, int32_t *Min, int32_t *Max, uint32_t *Stale);
 
-/** The layout document of AF10, written into Out: a canon/2 list of each field's register, role, bounds and staleness
- *  bound, which integrations/cfs/ground/table.py writes alike. Returns its length, or 0 when Cap is too small. */
+/** The layout document of AF10, written into Out: the `prismpath.dist-layout/1` canon/2 document of each field's
+ *  register, name, role, bounds and staleness bound, which prismpath/distribution/floor_layout.py reads and
+ *  integrations/cfs/ground/table.py writes alike. Returns its length, or 0 when Cap is too small. */
 size_t PP_Kernel_LayoutDocument(uint32_t MonitorStale, char *Out, size_t Cap);
 
 /** The registered cause of a reading outside its field definitions (route:contract-violation). */

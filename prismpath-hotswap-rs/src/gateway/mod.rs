@@ -28,21 +28,3 @@ pub mod secret_store;
 pub mod target;
 pub mod upstream_socket;
 pub mod x509;
-
-/// Python's `$` at the end of a pattern: the whole text, or the text before one final line feed.
-pub(crate) fn anchored(text: &str, whole: impl Fn(&str) -> bool) -> bool {
-    whole(text) || text.strip_suffix('\n').is_some_and(whole)
-}
-
-/// Python's `re.fullmatch` of `[a-z][a-z0-9_]{0,31}`: a class name of the owner's tables.
-pub(crate) fn is_class_name(text: &str) -> bool {
-    let mut characters = text.chars();
-    characters.next().is_some_and(|first| first.is_ascii_lowercase())
-        && text.len() <= 32
-        && characters.all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_')
-}
-
-/// A lower case hex string of exactly `length` digits.
-pub(crate) fn is_lower_hex(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}

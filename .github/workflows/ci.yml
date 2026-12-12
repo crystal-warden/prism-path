@@ -507,7 +507,7 @@ jobs:
         run: |
           set -o pipefail
           export PRISMPATH_PYTHON="$(command -v python)"
-          cargo test -p prismpath-hotswap-rs --test test_hotswap_conformance --test test_host_trace --test test_host_crash --test test_host_cross_language --test test_distribution_pep --test test_distribution_cross_language --test test_sandbox_cross_language --test test_agent_proxies --test test_agent_proxies_cross_language -- --nocapture 2>&1 | tee cross_language.log
+          cargo test -p prismpath-hotswap-rs --test test_hotswap_conformance --test test_host_trace --test test_host_crash --test test_host_cross_language --test test_distribution_pep --test test_distribution_cross_language --test test_sandbox_cross_language --test test_sandbox_runner_cross_language --test test_agent_proxies --test test_agent_proxies_cross_language -- --nocapture 2>&1 | tee cross_language.log
           cargo test -p prismpath-rs --test test_connector file_deferral_store_is_cross_runtime -- --nocapture 2>&1 | tee -a cross_language.log
           cargo test -p prismpath-rs --test test_causes -- --nocapture 2>&1 | tee -a cross_language.log
           cargo test -p prismpath-rs --test test_contract --test test_engine_surface --test test_engine_cross_language --test test_parse_limits -- --nocapture 2>&1 | tee -a cross_language.log
@@ -523,10 +523,13 @@ jobs:
           grep -q "test behaviour_landlock_control_files_are_held_alike ... ok" cross_language.log
           grep -q "test behaviour_landlock_network_and_ipc_are_refused_alike ... ok" cross_language.log
           grep -q "test corpus_bwrap_argv_equals_python ... ok" cross_language.log
+          grep -q "test the_rust_hook_and_the_rust_runner_run_a_command_end_to_end_and_python_verifies_the_run ... ok" cross_language.log
+          grep -q "test control_files_a_zone_hold_links_a_new_git_the_network_and_outside_writes_are_held_alike ... ok" cross_language.log
           grep -q "cross-language distribution: the Python controller accepted the Rust host PEP's refused and lapsed records" cross_language.log
           grep -q "cross-language distribution: envelopes sealed from a policy manifest read and verify in both runtimes" cross_language.log
           grep -q "engine cross language: .* scenarios" cross_language.log
           grep -q "cross-language telemetry: Python decoded, re-encoded, demultiplexed and replayed what Rust wrote" cross_language.log
+          grep -q "process limit: both runners agree under rlimit with landlock" cross_language.log
           grep -q "cross-language telemetry: Rust decoded, re-encoded, demultiplexed and replayed what Python wrote" cross_language.log
           if grep -q SKIP cross_language.log; then echo "a cross language leg was skipped"; exit 1; fi
 

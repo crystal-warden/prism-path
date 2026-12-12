@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! The command line of `prismpath_hotswap_rs::core_image::evidence`, the Rust twin of `formal/diff/core_evidence.py`
+//! The command line of `prismpath_hotswap_rs::core_evidence`, the Rust twin of `formal/diff/core_evidence.py`
 //! (docs/design/spec-verified-core.md, section 11). The library holds the code and this file only reads arguments.
 //!
 //!     core_evidence produce --from CASES.jsonl --out RUN --keys KEYS   # the Rust port decides
@@ -8,7 +8,7 @@
 //!     core_evidence render --from CASES.jsonl   # every image's canonical rendering, one line each
 //!     core_evidence verify RUN [--sample N|all] [--seed S] [--pin-authority PUB --pin-instance PUB] [--oracle BIN]
 
-use prismpath_hotswap_rs::core_image::evidence::{policy_lines, produce, render_lines, verify, Options};
+use prismpath_hotswap_rs::core_evidence::{policy_lines, produce, render_lines, verify, Options};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 

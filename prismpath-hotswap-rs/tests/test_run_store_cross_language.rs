@@ -11,6 +11,7 @@ mod common;
 mod support;
 
 use prismpath_hotswap_rs::run_extras::Extras;
+use prismpath_hotswap_rs::run_outcomes::RunnerAccount;
 use prismpath_hotswap_rs::run_store::{Run, RunError};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -116,6 +117,9 @@ elif step["op"] == "relabel":
 elif step["op"] == "snapshot":
     run = store.get(step["session"])
     out = lines(run)
+elif step["op"] == "observer":
+    from prismpath.ledgers import run_observer
+    out = run_observer.of_run(store.get(step["session"]))
 print(json.dumps(out, sort_keys=True))
 "#;
 
@@ -327,4 +331,28 @@ fn a_run_holding_receipts_of_both_hooks_verifies_in_both_runtimes() {
     let both_named = json!({"op": "relabel", "root": root, "keys": keys, "session": "rust-only", "members": {"deciders": ["python", "rust"]}, "time_us": corpus["seal_time_us"]});
     assert!(python.run(PYTHON, both_named)["refused"].is_string());
     assert!(matches!(rust_only.verify(&keys, &image, false, true, None), Err(RunError::Unverified(_))));
+}
+
+#[test]
+fn python_ties_the_reports_a_rust_run_store_wrote_to_the_receipts_that_allowed_them() {
+    let Some(python) = Python::new("Python holding Rust's runner reports against its receipts") else { return };
+    let corpus = run_store_corpus();
+    let image = CorpusImage::new(&corpus);
+    let (root, keys) = (python.dir("runs"), python.dir("keys"));
+    write_corpus_keys(&corpus, &keys);
+    let run = Run::open(&root, "runner-reports", &image.image, None).unwrap().with_decider("rust");
+    let (command, other) = (prismpath_hotswap_rs::sha256_hex(b"echo hello"), prismpath_hotswap_rs::sha256_hex(b"echo other"));
+    let with_digest = |digest: &str, id: &str| Extras { sandbox_command_sha256: Some(digest.to_string()), ..sandboxed(&corpus, id) };
+    append_named(&run, &corpus, "allow", "rust", &with_digest(&command, "toolu_a"));
+    append_named(&run, &corpus, "allow", "rust", &with_digest(&command, "toolu_b"));
+    let (profile, image_sha) = ("ab".repeat(32), prismpath_hotswap_rs::sha256_hex(&image.image));
+    run.outcome_of_runner(0, &image_sha, &profile, 0, false, Some(RunnerAccount { tool_use_id: Some("toolu_a"), command_sha256: &command })).unwrap();
+    let observed = |session: &str| python.run(PYTHON, json!({"op": "observer", "root": root, "keys": keys, "session": session}));
+    let clean = observed("runner-reports");
+    assert_eq!((clean["applied"].clone(), clean["reports"].clone(), clean["unmatched"].clone()), (json!(true), json!(1), json!([])), "{clean}");
+    // the runner reports a command the receipt did not allow: Python's observer finds it
+    run.outcome_of_runner(1, &image_sha, &profile, 0, false, Some(RunnerAccount { tool_use_id: Some("toolu_b"), command_sha256: &other })).unwrap();
+    let found = observed("runner-reports");
+    assert_eq!(found["unmatched"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["unmatched"][0]["receipt"], 1);
 }

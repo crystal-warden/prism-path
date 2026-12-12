@@ -14,6 +14,7 @@ Such a line is recognised by the same test `agent verify` and `agent status` use
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from prismpath.exports.gemara_errors import GemaraExportError
 from prismpath.kernel import canon2
 from prismpath.ledgers import run_store
 
@@ -30,7 +31,10 @@ def by_tool_use_id(directory: Path) -> Dict[str, Dict[str, Any]]:
     for raw in path.read_bytes().split(b"\n"):
         if not raw:
             continue
-        line = canon2.loads(raw)
+        try:
+            line = canon2.loads(raw)
+        except canon2.Canon2Error as error:
+            raise GemaraExportError(f"{run_store.OUTCOMES} has a line that does not read ({error})") from None
         if isinstance(line, dict) and line.get("format") == run_store.OUTCOME_FORMAT \
                 and is_refused_reported_run(line) and isinstance(line.get("tool_use_id"), str):
             found[line["tool_use_id"]] = line

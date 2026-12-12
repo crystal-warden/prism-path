@@ -122,7 +122,12 @@ Connected v1 (1 to 3) is ~a week; the defensible IP is item 4.
 - Not "instant tamper proof" before the confirmation window closes (C2): say pending vs confirmed.
 - Not "cryptographically provable" until §5's gate passes.
 - Not "the receipts are complete". A signed root, an anchor and a witness each show that nothing under the root
-  was altered after it was stated. None of them shows that nothing was left out before it was stated.
+  was altered after it was stated. None of them shows that nothing was left out before it was stated. For shell
+  commands a second observer closes part of the gap. The per call sandbox's runner reports each command it ran from a
+  process apart from the hook, and `prismpath agent verify` fails a run in which the runner reported a command that
+  no receipt allowed (cause 179 `agent:unreceipted-run`). It shows only commands the runner ran without a receipt. It
+  cannot show a command that ran outside the runner, which is the sandbox's job, and it says nothing about tools
+  other than the shell.
 
 ## 9. Outside witness (optional)
 
@@ -175,6 +180,9 @@ writes only its own file. A reader that ignores the witness file reads the log e
 
 A cosignature proves the witness saw a statement with that hash, signed by that key, extending what it saw before.
 It does not prove the receipts are complete. A deployment can leave a decision out before it signs a root.
+For the shell commands the per call sandbox ran, the runner's own reports are held against the receipts at verify (the
+second observer, `prismpath/ledgers/run_observer.py`), and that check shows a command the runner ran without a receipt
+and nothing run outside the runner.
 
 ---
 ## CONNECTED V1: DELIVERED + VALIDATED (2026-07-21, #36)

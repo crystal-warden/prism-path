@@ -196,8 +196,15 @@
       "distribution/pep.py",
       "distribution/pep_commit.py",
       "distribution/pep_decision.py",
+      "distribution/pep_fresh.py",
+      "distribution/pep_load.py",
+      "distribution/pep_receipts.py",
+      "distribution/pep_recorder.py",
       "distribution/pep_provision.py",
       "distribution/pep_release.py",
+      "distribution/pep_service.py",
+      "distribution/pep_start.py",
+      "distribution/pep_state.py",
       "distribution/pep_staging.py",
       "distribution/reconcile.py",
       "distribution/state_record.py",
@@ -233,6 +240,8 @@
       "ledgers/ots_proof.py",
       "ledgers/root_statement.py",
       "ledgers/run_store.py",
+      "ledgers/run_extras_shapes.py",
+      "ledgers/run_observer.py",
       "ledgers/run_outcome_report.py",
       "ledgers/run_seal_files.py",
       "ledgers/signer_daemon.py",
@@ -311,6 +320,7 @@
       "agent/observe.py",
       "agent/outcome_text.py",
       "agent/policy.py",
+      "agent/process_limit.py",
       "agent/profile.py",
       "agent/profile_search.py",
       "agent/sandbox_exec.py",
@@ -335,6 +345,19 @@
       "exports/gemara_journal_binding.py",
       "exports/gemara_statements.py",
       "exports/gemara_policy_terms.py",
+      "exports/gemara_action_parts.py",
+      "exports/gemara_crosswalk.py",
+      "exports/gemara_decision_records.py",
+      "exports/gemara_dispositions.py",
+      "exports/gemara_document_basics.py",
+      "exports/gemara_errors.py",
+      "exports/gemara_evidence_reading.py",
+      "exports/gemara_logs.py",
+      "exports/gemara_people.py",
+      "exports/gemara_policy.py",
+      "exports/gemara_policy_rules.py",
+      "exports/gemara_record_loading.py",
+      "exports/gemara_verification.py",
       "exports/records.py",
       "gateway/__init__.py",
       "gateway/agents.py",
@@ -389,6 +412,7 @@
       "distribution/controller_install.py",
       "distribution/manifest_cli.py",
       "distribution/seal.py",
+      "distribution/trust_cli.py",
       "evals/annotate.py",
       "evals/kappa.py",
       "flow_files.py",
@@ -396,6 +420,7 @@
       "kernel/flow_test.py",
       "kernel/lint.py",
       "kinds_builtin.py",
+      "tree_modules.py",
       "lsp.py",
       "mission_control/__init__.py",
       "mission_control/__main__.py",
@@ -527,6 +552,7 @@
       "portable/gen_crypto_agility_fixtures.py",
       "portable/gen_crypto_migration_fixtures.py",
       "portable/gen_distribution_corpus.py",
+      "portable/gen_threshold_corpus.py",
       "portable/gen_durable_fixtures.py",
       "portable/gen_field_definitions.py",
       "portable/gen_home_generation_fixtures.py",
@@ -554,15 +580,16 @@
       "portable/gen_reading_corpus.py",
       "portable/gen_agent_rs.py",
       "portable/gen_reading_rs.py",
-      "portable/gen_unicode_rs.py",
       "portable/gen_receipt_fixtures.py",
       "portable/gen_rules_source_fixtures.py",
       "portable/gen_run_store_fixtures.py",
       "portable/gen_floor_trail_fixtures.py",
+      "portable/gen_edit_reader_fixtures.py",
+      "portable/gen_python_names_rs.py",
       "portable/gen_agent_proxies_fixtures.py",
       "portable/agent_proxies_driver.py",
       "portable/gen_guard_conformance.py",
-      "portable/gen_guard_tables_rs.py",
+      "portable/gen_unicode_rs.py",
       "portable/gen_safety_conformance.py",
       "portable/reading_answers.py",
       "portable/gen_verify_proofs_fixtures.py",
@@ -651,6 +678,7 @@
       "gateway/",
       "onion/",
       "kinds_builtin.py",
+      "tree_modules.py",
       "distribution/adapters/"
     ],
     "information point": [
@@ -680,7 +708,8 @@
       "distribution/controller.py",
       "distribution/controller_install.py",
       "distribution/manifest_cli.py",
-      "distribution/seal.py"
+      "distribution/seal.py",
+      "distribution/trust_cli.py"
     ],
     "tooling": [
       "comparisons/",
@@ -749,13 +778,94 @@
     "distribution/pep.py",
     "distribution/pep_commit.py",
     "distribution/pep_decision.py",
+    "distribution/pep_fresh.py",
+    "distribution/pep_load.py",
     "distribution/pep_provision.py",
+    "distribution/pep_receipts.py",
+    "distribution/pep_recorder.py",
     "distribution/pep_release.py",
+    "distribution/pep_service.py",
+    "distribution/pep_start.py",
+    "distribution/pep_state.py",
     "distribution/pep_staging.py",
     "distribution/verify.py",
     "distribution/widening.py"
   ],
   "_kind_name_note": "A target kind name (the TARGET_KINDS list of kind_name_table) written as a string literal in one of these files is a line of the baseline. They are the generic enforcement point machinery, so knowledge of one kind belongs in that kind's row of the table (the attributes of its TargetKind), never in a branch here. The table module, the kinds' own modules (adapters, dist_kind), the CLI, the exporters and the tests are not in the scope, since each names kinds as its subject.",
   "baseline": "tools/arch_baseline.json",
-  "frozen_paths": "tools/frozen_paths.txt"
+  "frozen_paths": "tools/frozen_paths.txt",
+  "rust_layers": {
+    "crate": "prismpath-hotswap-rs",
+    "root_layer": "primitives",
+    "layers": [
+      {
+        "name": "primitives",
+        "why": "Values, hashes, keys, the signed statement checks and the durable file write. They import only each other and the crate root.",
+        "modules": [
+          "pyval",
+          "merkle",
+          "root_statement",
+          "keys",
+          "flow_authority",
+          "intoto_verify",
+          "ots_verify",
+          "witness_verify",
+          "host_io"
+        ]
+      },
+      {
+        "name": "records",
+        "why": "The audit log, the floor log and trail, the run store with its seal and check, the governor and the core image. They read and write what a decision leaves behind.",
+        "modules": [
+          "root_signer",
+          "audit_log",
+          "host_audit",
+          "floor_log",
+          "trail",
+          "run_extras",
+          "run_store",
+          "governor",
+          "deciders",
+          "run_seal",
+          "run_check",
+          "run_outcomes",
+          "core_image",
+          "agent_policy"
+        ]
+      },
+      {
+        "name": "distribution",
+        "why": "The signed release machinery: envelopes, trust, install, floors and the distribution point itself, with the gateway artifact definitions its kind table names.",
+        "modules": [
+          "dist",
+          "gateway::base64",
+          "gateway::x509",
+          "gateway::identity",
+          "gateway::agents",
+          "gateway::kind"
+        ]
+      },
+      {
+        "name": "host",
+        "why": "The policy host and its adapter as a target of the distribution point.",
+        "modules": [
+          "host",
+          "host_fresh",
+          "host_adapter"
+        ]
+      },
+      {
+        "name": "enforcement",
+        "why": "The points that enforce a policy: the agent hook and its egress and tool proxies, the gateway, the sandbox and the evidence verifier.",
+        "modules": [
+          "agent",
+          "agent_egress",
+          "agent_mcp",
+          "gateway",
+          "sandbox",
+          "core_evidence"
+        ]
+      }
+    ]
+  }
 }

@@ -58,8 +58,9 @@ FIELDS = {"cmd_class": "int min=0 max=10", "ground_contact": "bool", "monitor_ok
 CMD, GROUND, MONITOR, SLEW, THRUST = range(5)            # the registers: the field names sorted
 COMMAND, PARAMETER, INDEPENDENT, PROPOSER = range(4)
 # AF9, AF10: the app's layout labels (fsw/inc/prismpath_app_layout.h), the monitor's verdict 5 seconds fresh
-LAYOUT_FIELDS = [(CMD, COMMAND, 0, 10, 0), (GROUND, PROPOSER, 0, 1, 0), (MONITOR, INDEPENDENT, 0, 1, 5),
-                 (SLEW, PARAMETER, 0, 180, 0), (THRUST, PARAMETER, 0, 200, 0)]
+LAYOUT_FIELDS = [(CMD, "cmd_class", COMMAND, 0, 10, 0), (GROUND, "ground_contact", PROPOSER, 0, 1, 0),
+                 (MONITOR, "monitor_ok", INDEPENDENT, 0, 1, 5), (SLEW, "slew_deg", PARAMETER, 0, 180, 0),
+                 (THRUST, "thrust_pct", PARAMETER, 0, 200, 0)]
 
 
 def _modules():
@@ -126,7 +127,7 @@ def release_body(version: int = 1) -> bytes:
 
 def node(*, hold=False, seed=None) -> list:
     lines = [f"machine {int(hold)} 1 {seed or base.INSTANCE_SEED} cfs", f"domain {base.DOMAIN}", f"layout {_layout_hash()}"]
-    return lines + [f"field {reg} {role} {low} {high} {stale}" for reg, role, low, high, stale in LAYOUT_FIELDS]
+    return lines + [f"field {reg} {role} {low} {high} {stale}" for reg, _name, role, low, high, stale in LAYOUT_FIELDS]
 
 
 def install(artifact: str, table_body: bytes = b"", *, seq=1, signers=("J", "K"), meta=None, as_=None, widens=None,
@@ -434,7 +435,7 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write_and_neve
     assert [(one["outcome"], one["cause"], one["basis"]) for one in silent] == [(REFUSE, "dist:policy-lapsed", None)] * 3
     table, _gen = _modules()
     with pytest.raises(ValueError):
-        table.layout_document([(reg, role, low, high, 0) for reg, role, low, high, _stale in LAYOUT_FIELDS])
+        table.layout_document([(reg, name, role, low, high, 0) for reg, name, role, low, high, _stale in LAYOUT_FIELDS])
 
 
 ANSWER_RATE = {"allows": 2, "window": 600}
@@ -688,13 +689,9 @@ def _statement_file(data: bytes) -> tuple:
     return sealed.hex(), data[12 + sealed_len:12 + sealed_len + body_len].hex()
 
 
-@pytest.mark.parametrize("bounded", [True, False])
-def test_the_ground_provisioning_brings_the_mission_s_bounds_so_the_boot_release_commits(hc, tmp_path, bounded):
-    """IS3, P2 step 3, P4: `integrations/cfs/ground/provision.py` makes two install keys, writes an anchor whose install
-    part holds them at threshold 2, and with the mission's own bounds writes a ceiling that lists the boot table and an
-    action floor as the statement files the app brings. The C core, built with the app's layout, holds both after the
-    provisioning, so the boot release commits. Given no bounds, it writes none, and the boot release is refused with
-    dist:bounds-missing."""
+def _ground_fleet(tmp_path, threshold: int = 1, *, bounded: bool = True) -> dict:
+    """What `integrations/cfs/ground/provision.py` makes for a staged build at an authority threshold: the build's
+    `cf` folder, the table it provisioned, its policy hash, and the keys folder."""
     import struct
     from integrations.cfs.ground import provision as ground, table
     from integrations.cfs.prismpath_app.policy import gen_image
@@ -704,25 +701,140 @@ def test_the_ground_provisioning_brings_the_mission_s_bounds_so_the_boot_release
     headers = bytes(64) + struct.pack(">III", 0, 0, table.SIZE) + bytes(table.HEADERS - 76)
     (exe / "cf" / "pp_app_policy.tbl").write_bytes(headers + bytes(data))
     bounds = dict(ceiling_tables=[table.body_of(data)], floor=ground.floor_table(10)) if bounded else {}
-    paths = ground.provision(exe, tmp_path / "keys", now=N, **bounds)
-    assert len(paths["bounds"]) == (2 if bounded else 0)
+    paths = ground.provision(exe, tmp_path / "keys", now=N, authority_threshold=threshold, **bounds)
+    return {"cf": exe / "cf", "paths": paths, "policy": hashlib.sha256(table.core_of(data)).hexdigest(),
+            "keys": tmp_path / "keys", "data": data}
+
+
+def _ground_node_lines(fleet: dict) -> list:
+    """The harness lines that build the C core as the cFS app is built and provision it with the anchor and the bounds
+    the ground tool wrote."""
+    from integrations.cfs.ground import provision as ground, table
     rows = ground.app_layout(0)
-    lines = [f"machine 0 1 {base.INSTANCE_SEED} cfs", f"domain {ground.domain(0)}",
-             f"layout {hashlib.sha256(table.layout_document(rows)).hexdigest()}",
-             *(f"field {reg} {role} {low} {high} {stale}" for reg, role, low, high, stale in rows),
-             f"anchor_doc {(exe / 'cf' / 'pp_trust.anchor').read_bytes().hex()}",
-             *(f"bring {' '.join(_statement_file(Path(path).read_bytes()))}" for path in paths["bounds"]),
-             f"provision {table.STREAM} {N}"]
-    boot = [_statement_file((exe / "cf" / f"pp_boot{k}.pps").read_bytes()) for k in range(2)]
-    policy_hash = hashlib.sha256(table.core_of(data)).hexdigest()
-    out = run(hc, lines + [f"stage {sealed} {body} {N}" for sealed, body in boot]
-              + [f"commit {table.STREAM} 1 {policy_hash} 0 0 {N}"])
+    return [f"machine 0 1 {base.INSTANCE_SEED} cfs", f"domain {ground.domain(0)}",
+            f"layout {hashlib.sha256(table.layout_document(rows)).hexdigest()}",
+            *(f"field {reg} {role} {low} {high} {stale}" for reg, _name, role, low, high, stale in rows),
+            f"anchor_doc {(fleet['cf'] / 'pp_trust.anchor').read_bytes().hex()}",
+            *(f"bring {' '.join(_statement_file(Path(path).read_bytes()))}" for path in fleet["paths"]["bounds"]),
+            f"provision {table.STREAM} {N}"]
+
+
+def _boot_lines(statements: list, fleet: dict) -> list:
+    from integrations.cfs.ground import table
+    return [f"stage {sealed} {body} {N}" for sealed, body in (_statement_file(raw) for raw in statements)] \
+        + [f"commit {table.STREAM} 1 {fleet['policy']} 0 0 {N}"]
+
+
+def _boot_files(fleet: dict) -> list:
+    return [(fleet["cf"] / f"pp_boot{k}.pps").read_bytes() for k in range(2)]
+
+
+@pytest.mark.parametrize("threshold, bounded", [(1, True), (1, False), (2, True), (3, True), (4, True)])
+def test_the_ground_provisioning_brings_the_mission_s_bounds_so_the_boot_release_commits(hc, tmp_path, threshold, bounded):
+    """IS3, P2 step 3, P4, S4: `integrations/cfs/ground/provision.py` makes two install keys, writes an anchor whose
+    install part holds them at threshold 2, and with the mission's own bounds writes a ceiling that lists the boot table
+    and an action floor as the statement files the app brings. At an authority threshold K it trusts K authority keys
+    and signs the boot release with all of them. The C core, built with the app's layout, holds both bounds after the
+    provisioning, so the boot release commits at every K. Given no bounds, it writes none, and the boot release is
+    refused with dist:bounds-missing."""
+    fleet = _ground_fleet(tmp_path, threshold, bounded=bounded)
+    assert len(fleet["paths"]["bounds"]) == (2 if bounded else 0)
+    out = run(hc, _ground_node_lines(fleet) + _boot_lines(_boot_files(fleet), fleet))
     assert _last(out[1])["event"] == "provisioned"
     committed = _last(out[-1])
     if bounded:
         assert (committed["event"], committed["state"]) == ("committed", "active")
     else:
         assert (committed["event"], committed["cause"]) == ("refused", "dist:bounds-missing")
+
+
+@pytest.mark.parametrize("threshold", [2, 3])
+def test_a_boot_release_signed_by_fewer_authority_keys_than_the_threshold_is_dist_below_threshold_in_the_c_core(
+        hc, tmp_path, threshold):
+    """S4 on the C core, fed by the ground tool. The same fleet, given a boot release signed by one authority key,
+    refuses both statements with dist:below-threshold and commits nothing, where the release it wrote itself commits."""
+    from integrations.cfs.ground import provision as ground, table
+    fleet = _ground_fleet(tmp_path, threshold)
+    one = ground.boot_release(table.split((fleet["cf"] / "pp_app_policy.tbl").read_bytes())[1],
+                              [fleet["keys"] / "authority.key"], now=N)
+    out = run(hc, _ground_node_lines(fleet) + _boot_lines(one, fleet))
+    staged = [_last(line) for line in out[2:4]]
+    assert [(record["event"], record["cause"]) for record in staged] == [("refused", "dist:below-threshold")] * 2
+    assert _last(out[-1])["event"] == "refused"
+
+
+@pytest.mark.parametrize("threshold", [1, 2, 3])
+def test_the_cfs_app_starts_with_the_ground_tool_s_files_and_commits_its_boot_release(app, tmp_path, threshold):
+    """The cFS app's own enforcement point (dist_check.c, no cFE), fed the anchor, the bounds and the boot release the
+    ground tool wrote at an authority threshold K, starts with a committed first release at every K."""
+    fleet = _ground_fleet(tmp_path / "fleet", threshold)
+    out = app_run(app, tmp_path / "run", _app_ground_lines(fleet, _boot_files(fleet)) + ["state"])
+    state = next(line for line in out if line.startswith("state ")).split()
+    assert state[1:3] == ["1", "1"], out                       # an active release, at sequence 1
+
+
+def test_the_cfs_app_refuses_a_boot_release_signed_by_one_key_at_a_threshold_of_two(app, tmp_path):
+    """S4 in the cFS app: at K of 2 a boot release signed by the first authority key alone is not committed, and the
+    app starts with no release active."""
+    from integrations.cfs.ground import provision as ground, table
+    fleet = _ground_fleet(tmp_path / "fleet", 2)
+    one = ground.boot_release(table.split((fleet["cf"] / "pp_app_policy.tbl").read_bytes())[1],
+                              [fleet["keys"] / "authority.key"], now=N)
+    out = app_run(app, tmp_path / "run", _app_ground_lines(fleet, one) + ["state"])
+    state = next(line for line in out if line.startswith("state ")).split()
+    assert state[1] == "0", out
+    # the records are signed by the ground's instance key, not the corpus one, so the cause byte is read as it is
+    refusals = {causes.name(bytes.fromhex(item)[7]) for line in out if line.startswith("records")
+                for item in line.split()[1:]}
+    assert "dist:below-threshold" in refusals and state[1] == "0", out
+
+
+def _python_model_boot(fleet: dict, tmp_path) -> tuple:
+    """(event, state) of the Python cfs model, built with the app's layout document, provisioned with the ground tool's
+    anchor and bounds and given its boot release, and the bounds it holds."""
+    from integrations.cfs import dist_kind
+    from integrations.cfs.ground import table
+    from prismpath.distribution import state_record
+    from prismpath.distribution.pep import Pep
+    cf, key = fleet["cf"], _dist.instance_key()
+    adapter = dist_kind.CfsAdapter.with_floor_layout()
+    adapter.domain = adapter.floor_layout
+    pep = Pep(str(tmp_path / "model"), adapter, key, _dist.Clock(now=N))
+    brought = [tuple(bytes.fromhex(part) for part in _statement_file(Path(path).read_bytes()))
+               for path in fleet["paths"]["bounds"]]
+    pep.confirm(pep.provision((cf / "pp_trust.anchor").read_bytes(), brought))
+    assert pep.bounds_missing() is None
+    for raw in _boot_files(fleet):
+        assert state_record.read(pep.stage(*(bytes.fromhex(part) for part in _statement_file(raw))),
+                                 key.public_raw).cause is None
+    record = state_record.read(pep.commit(table.STREAM, 1, fleet["policy"]), key.public_raw)
+    return record.event, record.state
+
+
+@pytest.mark.parametrize("threshold", [1, 2])
+def test_the_python_model_the_c_core_and_the_app_commit_the_boot_release_from_the_same_provisioned_files(
+        hc, app, tmp_path, threshold):
+    """AF10, S4: one layout document, the `prismpath.dist-layout/1` bytes, names the app's action floor in all three
+    machines. Given the files the ground tool wrote at an authority threshold of 1 and of 2, the Python model takes the
+    anchor, the ceiling and the action floor and commits the boot release, as the C core and the app do."""
+    fleet = _ground_fleet(tmp_path / "fleet", threshold)
+    core = _last(run(hc, _ground_node_lines(fleet) + _boot_lines(_boot_files(fleet), fleet))[-1])
+    started = app_run(app, tmp_path / "run", _app_ground_lines(fleet, _boot_files(fleet)) + ["state"])
+    app_state = next(line for line in started if line.startswith("state ")).split()
+    assert (core["event"], core["state"]) == ("committed", "active")
+    assert _python_model_boot(fleet, tmp_path) == (core["event"], core["state"])
+    assert app_state[1:3] == ["1", "1"], started
+
+
+def _app_ground_lines(fleet: dict, boot: list) -> list:
+    """The dist_check lines of an app provisioned as the ground tool provisioned the build, started with the boot files
+    `boot`."""
+    cf = fleet["cf"]
+    return [f"authority {(cf / 'pp_authority.pub').read_bytes().hex()}",
+            f"instance {(cf / 'pp_instance.key').read_bytes().hex()}",
+            f"anchor {(cf / 'pp_trust.anchor').read_bytes().hex()}", "stale 0",
+            *(f"bring {Path(path).read_bytes().hex()}" for path in fleet["paths"]["bounds"]),
+            *(f"boot_release {raw.hex()}" for raw in boot), f"start 0 0 0 {N}"]
 
 
 def test_case_281_the_identity_kinds_are_artifacts_a_cfs_pep_reads_and_does_not_use(hc):
