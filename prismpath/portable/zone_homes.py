@@ -234,3 +234,17 @@ def installed(arena: Any, starter: str, recipe: Optional[Dict[str, Any]], adapte
         zone_module.ContextCloudZones = original
         sandbox_hook.supported = original_supported
         remove(made)
+
+
+def stub_failure_settled(result: Dict[str, Any]) -> Dict[str, Any]:
+    """`result` with each journal line's zone_unknown reading a `timeout` as `cc_failed`: the stand in program never
+    answers, so whether its failure came back inside the budget is only how loaded the machine was."""
+    for line in result.get("journal", ()):
+        if line.get("zone_unknown"):
+            entries = []
+            for entry in line["zone_unknown"]:
+                entry = {**entry, "reason": "cc_failed"} if entry["reason"] == "timeout" else entry
+                if entry not in entries:
+                    entries.append(entry)
+            line["zone_unknown"] = sorted(entries, key=lambda e: (e["reason"], e["name"] or "", e["direction"] or ""))
+    return result
