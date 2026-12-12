@@ -24,7 +24,7 @@ impl BitWriter {
 
     /// A writer that appends its words to `out`, after the bytes already there.
     pub fn appending(out: Vec<u8>, word_bits: usize) -> Self {
-        assert!(word_bits % 8 == 0 && (8..=64).contains(&word_bits), "word_bits must be 8 to 64 in steps of 8");
+        assert!(word_bits.is_multiple_of(8) && (8..=64).contains(&word_bits), "word_bits must be 8 to 64 in steps of 8");
         BitWriter { out, acc: 0, filled: 0, word_bits: word_bits as u32 }
     }
 
@@ -91,7 +91,7 @@ impl BitWriter {
 
 /// Whether `BitWriter` takes this word size: a multiple of 8 from 8 to 64.
 pub fn writer_word_bits(word_bits: usize) -> bool {
-    word_bits % 8 == 0 && (8..=64).contains(&word_bits)
+    word_bits.is_multiple_of(8) && (8..=64).contains(&word_bits)
 }
 
 /// Bit-string -> bytes, MSB-first, flushing per `word_bits`-bit word; final word zero-padded right.

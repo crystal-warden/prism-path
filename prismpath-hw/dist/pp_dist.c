@@ -731,29 +731,87 @@ static int pp_listed(const uint8_t (*list)[32], size_t n, const uint8_t id[32]) 
     return 0;
 }
 
-/* Section 11 (kinds.read_rotation): the new public key in `add` and the key id it retires, or none. */
-static uint8_t pp_read_rotation(const uint8_t *body, size_t len, uint8_t add[32], int *has_retire, uint8_t retire[32]) {
+/* S4 (trust.threshold_fits): a threshold of 1 always fits, a larger one is 2 up to the authority keys that can sign, and
+ * never above the PP_MAX_ENTRIES signatures one sealed envelope carries. */
+static int pp_threshold_fits(long long threshold, size_t authority_keys) {
+    return threshold >= 1 && threshold <= PP_MAX_ENTRIES && (threshold == 1 || (size_t)threshold <= authority_keys);
+}
+
+/* S4 (TrustStore.signing_keys): the authority keys of a store that are neither retired nor revoked. */
+static size_t pp_signing_keys(const pp_trust *trust) {
+    size_t signing = 0;
+    for (size_t k = 0; k < trust->n_keys; k++)
+        if (trust->keys[k].role == PP_ROLE_AUTHORITY && !pp_listed(trust->retired, trust->n_retired, trust->keys[k].id) &&
+            !pp_listed(trust->revoked_keys, trust->n_revoked_keys, trust->keys[k].id))
+            signing++;
+    return signing;
+}
+
+/* S4: the threshold a store counts to. A store that names none, as one built by hand with 0, counts to 1 and never to
+ * less, so a missing threshold can only be stricter. */
+static size_t pp_threshold_of(const pp_trust *trust) { return trust->threshold > 1 ? (size_t)trust->threshold : 1; }
+
+/* Section 11 (kinds.read_rotation): the new public key in `add`, the key id it retires, or none, and from O5 the
+ * authority `threshold` it sets, 1 to PP_MAX_ENTRIES, which a rotation without one leaves as it is (*threshold 0). */
+static uint8_t pp_read_rotation(const uint8_t *body, size_t len, uint8_t add[32], int *has_retire, uint8_t retire[32],
+                                long long *threshold) {
     int form = pp_c2_check(body, len);
     if (form == PP_C2_NOT_CANONICAL) return PP_CAUSE_NOT_CANONICAL;
     if (form != PP_C2_OK) return PP_CAUSE_BAD_FORMAT;
     pp_c2 c = {body, len, 0, 1};
+    *threshold = 0;
     if (!pp_c2_lit(&c, "{\"add\":") || !pp_scan_hash(&c, add) ||
         !pp_c2_lit(&c, ",\"encoding\":\"canon/2\",\"format\":\"prismpath.dist-rotation/1\",\"retire\":"))
         return PP_CAUSE_BAD_FORMAT;
     if (pp_c2_lit(&c, "\"\"")) *has_retire = 0;
     else if (pp_scan_hash(&c, retire)) *has_retire = 1;
     else return PP_CAUSE_BAD_FORMAT;
+    if (pp_c2_lit(&c, ",\"threshold\":")) { /* sorts after `retire` */
+        if (!pp_c2_int(&c, threshold) || *threshold < 1 || *threshold > PP_MAX_ENTRIES) return PP_CAUSE_BAD_FORMAT;
+    }
     return pp_c2_lit(&c, "}") && c.i == c.n ? PP_CAUSE_NONE : PP_CAUSE_BAD_FORMAT;
 }
 
-/* O2 to O4 and K5 (trust.check_rotation), in its order: `add` is not the PEP's own instance key, a revoked key or
+/* O2, O5 (trust.check_rotation): the rotation is signed by the key it adds, and by at least `threshold` distinct keys in
+ * all, each one the added key or an authority key of the store it leaves, which is a key held, not retired, not the one
+ * `retire` names and not revoked. A threshold above the keys it leaves is never met. */
+static int pp_rotation_signed(const struct pp_check_args *args, const uint8_t add[32], const uint8_t added_id[32],
+                              int has_retire, const uint8_t retire[32], size_t threshold) {
+    const pp_trust *trust = args->trust;
+    int counted[PP_MAX_ENTRIES] = {0}, added_signed = 0;
+    size_t valid = 0;
+    if (args->n_entries > PP_MAX_ENTRIES) return 0;
+    for (size_t k = 0; k < args->n_entries; k++) {
+        const uint8_t *id = args->entries[k].key_id, *public_key = NULL;
+        int is_added = memcmp(id, added_id, 32) == 0;
+        if (is_added) public_key = add;
+        else {
+            const pp_key *held = pp_held_key(trust, id);
+            if (held != NULL && held->role == PP_ROLE_AUTHORITY && !pp_listed(trust->retired, trust->n_retired, id) &&
+                !pp_listed(trust->revoked_keys, trust->n_revoked_keys, id) && !(has_retire && memcmp(id, retire, 32) == 0))
+                public_key = held->public_key;
+        }
+        if (public_key == NULL || crypto_ed25519_check(args->entries[k].signature, public_key, args->message, args->message_len) != 0)
+            continue;
+        int repeated = 0;
+        for (size_t j = 0; j < k; j++)
+            if (counted[j] && memcmp(args->entries[j].key_id, id, 32) == 0) repeated = 1;
+        if (repeated) continue; /* a key counts once */
+        counted[k] = 1;
+        valid++;
+        if (is_added) added_signed = 1;
+    }
+    return added_signed && valid >= threshold;
+}
+
+/* O2 to O5 and K5 (trust.check_rotation), in its order: `add` is not the PEP's own instance key, a revoked key or
  * a key the store retired, `retire` names a key the store holds, the keys left that are not retired are at most
- * PP_MAX_KEYS (dist:too-large past that), and the entry under the added key verifies, so the rotation is signed
- * under the store it leaves and the store it makes. */
+ * PP_MAX_KEYS (dist:too-large past that), and the signatures hold under the store it leaves (pp_rotation_signed). */
 static uint8_t pp_check_rotation(const struct pp_check_args *a) {
     uint8_t add[32], retire[32], added_id[32];
     int has_retire = 0;
-    uint8_t cause = pp_read_rotation(a->body, a->len, add, &has_retire, retire);
+    long long named_threshold;
+    uint8_t cause = pp_read_rotation(a->body, a->len, add, &has_retire, retire, &named_threshold);
     if (cause) return cause;
     const pp_trust *t = a->trust;
     pp_sha256(add, 32, added_id);
@@ -774,11 +832,8 @@ static uint8_t pp_check_rotation(const struct pp_check_args *a) {
     if (!added_live) live++;
     if (has_retire && (retire_live || memcmp(retire, added_id, 32) == 0)) live--;
     if (live > PP_MAX_KEYS) return PP_CAUSE_TOO_LARGE; /* K5: a ninth key */
-    for (size_t k = 0; k < a->n_entries; k++)
-        if (memcmp(a->entries[k].key_id, added_id, 32) == 0)
-            return crypto_ed25519_check(a->entries[k].signature, add, a->message, a->message_len) == 0
-                       ? PP_CAUSE_NONE : PP_CAUSE_ROTATION_INVALID; /* O2 */
-    return PP_CAUSE_ROTATION_INVALID;
+    size_t threshold = named_threshold ? (size_t)named_threshold : pp_threshold_of(t);
+    return pp_rotation_signed(a, add, added_id, has_retire, retire, threshold) ? PP_CAUSE_NONE : PP_CAUSE_ROTATION_INVALID;
 }
 
 /* K7 (kinds.read_controller): the controller's public key in `key`. */
@@ -822,9 +877,15 @@ static uint8_t pp_check_controller(const struct pp_check_args *a) {
     return live > PP_MAX_KEYS ? PP_CAUSE_TOO_LARGE : PP_CAUSE_NONE;
 }
 
+/* S3 to S5 (TrustStore.counting). An entry counts when its key id names an authority key the store holds that is neither
+ * retired nor revoked and its signature verifies. The envelope is signed when the entries that count name at least the
+ * threshold distinct keys, and a key never counts twice. Otherwise the one cause is dist:below-threshold when some entries
+ * count and fewer than the threshold do, then sig:revoked-key, sig:invalid and dist:unknown-key as before. */
 uint8_t pp_counting(const pp_trust *trust, const pp_entry *entries, size_t n_entries, const uint8_t *message,
                     size_t message_len) {
     if (!trust->readable) return PP_CAUSE_UNKNOWN_KEY;
+    if (n_entries > PP_MAX_ENTRIES) return PP_CAUSE_BAD_FORMAT; /* pp_unseal never reads more than S2 allows */
+    int counted_entry[PP_MAX_ENTRIES] = {0};
     size_t counting = 0;
     int revoked_verifies = 0, held_fails = 0;
     for (size_t k = 0; k < n_entries; k++) {
@@ -839,10 +900,17 @@ uint8_t pp_counting(const pp_trust *trust, const pp_entry *entries, size_t n_ent
         if (pp_listed(trust->retired, trust->n_retired, key->id) ||
             pp_listed(trust->revoked_keys, trust->n_revoked_keys, key->id))
             revoked_verifies = 1;
-        else if (key->role == PP_ROLE_AUTHORITY)
+        else if (key->role == PP_ROLE_AUTHORITY) {
+            int repeated = 0;
+            for (size_t j = 0; j < k; j++)
+                if (counted_entry[j] && memcmp(entries[j].key_id, entries[k].key_id, 32) == 0) repeated = 1;
+            if (repeated) continue; /* S4: a key never counts twice */
+            counted_entry[k] = 1;
             counting++;
+        }
     }
-    if (counting >= 1) return PP_CAUSE_NONE; /* S6: the threshold is 1 */
+    if (counting >= pp_threshold_of(trust)) return PP_CAUSE_NONE;
+    if (counting > 0) return PP_CAUSE_BELOW_THRESHOLD;
     if (revoked_verifies) return PP_CAUSE_SIG_REVOKED_KEY;
     return held_fails ? PP_CAUSE_SIG_INVALID : PP_CAUSE_UNKNOWN_KEY;
 }
@@ -910,7 +978,7 @@ typedef struct {
 } pp_install_trust_body;
 
 /* P2, P4 (trust.read_anchor): a trust anchor, /1 or /2, in canonical canon/2. The `keys` object maps each key id to
- * {public, role}, every role `authority` and every id its key's; the threshold is 1 (S6). A /2 anchor carries its
+ * {public, role}, every role `authority` and every id its key's; the threshold is 1 to the number of keys and at most 4 (S4). A /2 anchor carries its
  * controller key, which is apart from every other key it names, and `fresh`, which this core holds to 0. */
 uint8_t pp_read_anchor(const uint8_t *bytes, size_t len, pp_trust *trust, pp_install_anchor *install,
                        char stream[PP_STREAM_MAX + 1], pp_target *target, uint8_t fingerprint[32]) {
@@ -973,7 +1041,10 @@ uint8_t pp_read_anchor(const uint8_t *bytes, size_t len, pp_trust *trust, pp_ins
     stream[n] = 0;
     if (!pp_c2_lit(&c, ",\"target\":") || !pp_c2_plain_string(&c, &s, &n)) return PP_CAUSE_BAD_FORMAT;
     int kind = pp_name_index(s, n, pp_target_names, PP_TGT_COUNT);
-    if (kind < 0 || !pp_c2_lit(&c, ",\"threshold\":1}") || c.i != c.n) return PP_CAUSE_BAD_FORMAT;
+    if (kind < 0 || !pp_c2_lit(&c, ",\"threshold\":") || !pp_c2_int(&c, &v) || !pp_c2_lit(&c, "}") || c.i != c.n)
+        return PP_CAUSE_BAD_FORMAT;
+    if (!pp_threshold_fits(v, trust->n_keys)) return PP_CAUSE_BAD_FORMAT; /* S4: every key of an anchor is an authority key */
+    trust->threshold = v;
     *target = (pp_target)kind;
     if (v2) { /* K4, K6: the controller key is in no other role */
         uint8_t id[32];
@@ -3302,7 +3373,8 @@ static void pp_apply_rotation(pp_pep_machine *pep, const pp_envelope *e, const u
     pp_trust *t = &pep->d.trust;
     uint8_t add[32], retire[32], id[32];
     int has_retire = 0;
-    pp_read_rotation(body, len, add, &has_retire, retire); /* V11 read it and held it to O2 to O4 and K5 */
+    long long threshold;
+    pp_read_rotation(body, len, add, &has_retire, retire, &threshold); /* V11 read it and held it to O2 to O5 and K5 */
     if (has_retire && !pp_listed((const uint8_t (*)[32])t->retired, t->n_retired, retire)) {
         if (t->n_retired == PP_MAX_RETIRED) { /* K5: forget the oldest retired id and its key */
             for (size_t k = 0; k < t->n_keys; k++)
@@ -3324,6 +3396,7 @@ static void pp_apply_rotation(pp_pep_machine *pep, const pp_envelope *e, const u
         memcpy(held->public_key, add, 32);
         held->role = PP_ROLE_AUTHORITY;
     }
+    if (threshold) t->threshold = threshold; /* O5: a rotation without one leaves the threshold as it is */
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
@@ -4743,6 +4816,27 @@ static void pp_io_release(pp_io *io, pp_release *r) {
 
 static void pp_io_u32(pp_io *io, uint32_t *v) { pp_io_bytes(io, v, sizeof *v); }
 
+/* S4: the authority threshold, the last member of the trust part. A store at a threshold of 1, which every store was
+ * before S4, writes nothing here, so its part is the older one byte for byte. A store at 2 to 4 appends it as one 4 byte
+ * count. Reading takes it from the bytes that follow the freshness, so an older part reads as 1. A count outside 2 to 4,
+ * one that is more than four bytes, and one the keys of the store cannot reach (trust.threshold_fits) do not read, and a
+ * PEP then holds its trust store as lost. A build older than S4 finds the extra bytes and refuses the part the same way,
+ * so it never decides at a threshold it does not know. */
+static void pp_io_threshold(pp_io *io, pp_trust *trust) {
+    if (io->p || io->h) {
+        uint32_t stored = (uint32_t)trust->threshold;
+        if (trust->threshold > 1) pp_io_u32(io, &stored);
+        return;
+    }
+    trust->threshold = 1;
+    if (!io->ok || io->i == io->n) return;
+    uint32_t stored = 0;
+    pp_io_u32(io, &stored);
+    if (!io->ok) return;
+    if (stored < 2 || stored > PP_MAX_ENTRIES) io->ok = 0;
+    else trust->threshold = (long long)stored;
+}
+
 /* A held statement: the sealed envelope and the body only. Unpacking reads the envelope again from the sealed bytes
  * and holds the body to its signed hash (IS10), so a copy with a byte changed does not read and the next copy is
  * used. A policy list is kept as its hashes and written again to be hashed. */
@@ -4856,6 +4950,8 @@ static void pp_io_part(pp_io *io, pp_durable *d, int part) {
         pp_io_bytes(io, &t->time_floor, sizeof t->time_floor);
         pp_io_bytes(io, &t->key_seq, sizeof t->key_seq);
         pp_io_bytes(io, &t->fresh, sizeof t->fresh);
+        pp_io_threshold(io, t);
+        if (io->ok && !io->p && !io->h && !pp_threshold_fits(t->threshold, pp_signing_keys(t))) io->ok = 0;
         break;
     case PP_PART_FLOOR:
         pp_io_bytes(io, &d->floor_seq, sizeof d->floor_seq);

@@ -24,6 +24,7 @@ class MeshAdapter(Adapter):
     """One modelled mesh node. `activate` holds the committed table and `deactivate` drops it, so the node
     decides nothing. `decide(regs)` is the next node from the table's start node, None when no edge holds."""
     kind = "mesh"
+    reset_runs_fallback = True                         # C15: the reset runs the fallback policy as well as the floor
 
     def __init__(self):
         self.table: Optional[bytes] = None

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Context Cloud's general `none` is evidence, not an allow (the owner's decision of 2026-12-06).
+"""Context Cloud's general `none` is evidence, not an allow (the design decision of 2026-12-06).
 
 Review rounds kept finding edits that Context Cloud's general reading answers `no` and that do reach protected code. So
 a `none` that rests on that reading reads `unknown` (`general_none_not_trusted`), and Context Cloud's answer stays in

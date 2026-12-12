@@ -7,6 +7,17 @@ import os
 from prismpath.cli.common import CliError
 
 
+def _add_witness_reset(agent_sub):
+    """`agent witness-reset`, the owner's signed reset of the home's generation at its outside witness."""
+    parser = agent_sub.add_parser(
+        'witness-reset', help='sign the home as it stands as the one its outside witness should hold, from the '
+                              'generation the witness holds now: for a restored backup or a home moved to another '
+                              'place. `init --reset-floor` signs the same statement for a floor it discards')
+    parser.add_argument('--reason', required=True, metavar='TEXT',
+                        help='why, in a short line of text; the witness keeps it with the reset')
+    return parser
+
+
 def register(subparsers) -> None:
     agent_parser = subparsers.add_parser(
         'agent', help='Govern a Claude Code session: keys and the signed default policy (init), the PreToolUse '
@@ -101,7 +112,8 @@ def register(subparsers) -> None:
     agent_zones.add_argument('--contract', default=None, metavar='FILE',
                              help='set: a contract (JSON, {"format": 1, "statements": [...]}) signed with the names, '
                                   'whose statements Context Cloud checks and the hook keeps true')
-    for sub in (agent_init, agent_hook, agent_verify, agent_status, agent_doctor, agent_rules, agent_approvals, agent_zones):
+    for sub in (agent_init, agent_hook, agent_verify, agent_status, agent_doctor, agent_rules, agent_approvals, agent_zones,
+                _add_witness_reset(agent_sub)):
         sub.add_argument('--json', action='store_true', help='machine readable output')
     agent_run = agent_sub.add_parser(
         'run', help='run a program as the agent under the sandbox (Linux, bubblewrap and socat): the workspace is '
@@ -146,6 +158,9 @@ def agent_cmd(args) -> int:
         if args.agent_action == 'verify':
             return commands.verify(args.json, args.tamper_demo, witness_pub=args.witness_pub,
                                    ask_witness=args.ask_witness)
+        if args.agent_action == 'witness-reset':
+            from prismpath.agent import home_witness
+            return home_witness.reset_command(args.reason, args.json)
         if args.agent_action == 'rules':
             from prismpath.agent import rules as agent_rules_report
             try:

@@ -97,6 +97,10 @@ pub struct PepView {
     /// The PEP's install part (section 21), or None for one that holds none.
     #[serde(skip)]
     pub install: Option<InstallView>,
+    /// What the PEP's kind builds its policy under, which the `policy.core` check reads. None for a kind that
+    /// builds no policy of its own.
+    #[serde(skip)]
+    pub domain: Option<super::DomainOf>,
 }
 
 /// What the verifier needs of a PEP's install part (section 21): the install record, the staged install sets by
@@ -109,13 +113,15 @@ pub struct InstallView {
     pub ceiling: Option<InstallSet>,
     pub message: bool,
     pub layout: Option<Vec<u8>>,
+    /// IS6, IS10: the (`seq`, envelope ids) of each set lost at start that nothing has replaced since.
+    pub lost: BTreeMap<SetKind, (i64, BTreeSet<Hex64>)>,
 }
 
 impl Default for InstallView {
     /// A statement in a message unless said otherwise, as Python's `InstallView` has it, so a view built from the
     /// default holds a threshold of 1 to provisioning only (IS4) and never takes a message for a provisioning.
     fn default() -> InstallView {
-        InstallView { record: None, staged: BTreeMap::new(), ceiling: None, message: true, layout: None }
+        InstallView { record: None, staged: BTreeMap::new(), ceiling: None, message: true, layout: None, lost: BTreeMap::new() }
     }
 }
 
@@ -133,6 +139,7 @@ impl PepView {
             has_clock: true,
             instance_key_id: None,
             install: None,
+            domain: None,
         })
     }
 }
@@ -402,8 +409,8 @@ fn verify_install(
             }
         }
         Some(kind) => {
-            let again = record.held(kind).is_some_and(|held| held.envelope_ids().contains(&envelope_id))
-                || record.applied(kind) == Some(&install::set_id([&envelope_id]));
+            let lost_again = view.lost.get(&kind).is_some_and(|(seq, ids)| *seq == record.seq(kind) && ids.contains(&envelope_id));
+            let again = record.named(kind).is_some_and(|held| held.envelope_ids().contains(&envelope_id)) || lost_again;
             if envelope.seq == record.seq(kind) && again {
                 return Verdict { envelope: Some(envelope), unchanged: true, ..Verdict::default() };
             }

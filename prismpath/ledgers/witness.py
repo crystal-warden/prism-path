@@ -35,6 +35,10 @@ What a cosignature proves and what it does not. It proves that the holder of the
 this hash, signed by that instance key, and that the statement extended every earlier one it cosigned for that
 signer and log. It does not prove the receipts are complete. A deployment can leave a decision out before it signs
 a root, and no signature, anchor or witness can show what was never recorded.
+
+For the shell commands the per call sandbox's runner ran, the runner's own reports are a second record held against the
+receipts at verify (`prismpath/ledgers/run_observer.py`), which shows a command the runner ran with no receipt. It does
+not show a command run outside the runner.
 """
 from __future__ import annotations
 
@@ -43,6 +47,7 @@ import re
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from prismpath import canon
+from prismpath.ledgers import home_generation
 from prismpath.ledgers import root_statement as rs
 from prismpath.onion import keys
 
@@ -54,7 +59,7 @@ CORE_RUN_ROOT_DOMAIN = b"prismpath.core-run-root/2\x00"
 _BODY = ("format", "encoding", "statement_format", "statement_sha256", "log", "seq", "leaves", "root",
          "signer_key_id", "witness_key_id", "witness_public_key", "time_us")
 RUN = "run"                        # the one optional member: the governed run a core run root belongs to
-_RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 # Statuses a reader reports. A missing witness is never a failure unless the reader asks for one.
 WITNESSED = "witnessed"          # the last statement carries a cosignature under a pinned witness key
@@ -79,7 +84,7 @@ def witness_path_for(statements_path: str) -> str:
 
 def valid_run_name(name) -> bool:
     """A run name a cosignature can carry: the run's directory name (`run_store.run_dir_name`)."""
-    return isinstance(name, str) and bool(_RUN_NAME.match(name)) and name not in (".", "..")
+    return isinstance(name, str) and bool(_RUN_NAME.fullmatch(name)) and name not in (".", "..")
 
 
 def head_key(signer_key_id: str, fmt: str, log: str, run: Optional[str] = None) -> str:
@@ -142,13 +147,21 @@ class Witness:
     `state_path` is a canon/2 file the witness writes atomically after every cosignature, so a witness that
     restarts resumes where it stopped and still refuses a shorter or forked log."""
 
-    def __init__(self, key: keys.Signer, signers: Iterable[bytes], state_path: str):
+    def __init__(self, key: keys.Signer, signers: Iterable[bytes], state_path: str,
+                 home_authorities: Iterable[bytes] = ()):
+        """`home_authorities` are the authority keys of the homes whose generation this witness keeps
+        (`cosign_home`). They are accepted for that statement kind only, and never as an instance key: a key in both
+        lists would let one key sign a root and a home, which `root_statement.check_separation` keeps apart."""
         self.key = key
         self.signers = {rs.key_id_of(raw) for raw in signers}
-        if not self.signers:
+        self.home_authorities = {rs.key_id_of(raw): raw for raw in home_authorities}
+        if not self.signers and not self.home_authorities:
             raise ValueError("a witness pins at least one signer key: it vouches only for keys it was told to")
-        if key.key_id in self.signers:
+        if key.key_id in self.signers or key.key_id in self.home_authorities:
             raise ValueError("the witness key is also a signer key; a witness must be a second party")
+        if self.signers & set(self.home_authorities):
+            raise ValueError("a key is pinned both as an instance key and as a home's authority key; the two "
+                             "never sign alike")
         self.state_path = state_path
         self.state: Dict[str, dict] = self._load()
 
@@ -234,6 +247,28 @@ class Witness:
         state = dict(self.state)
         state[head_key] = new_head
         self._save(state)                  # durable before anyone sees the cosignature
+        self.state = state
+        return cosignature
+
+    def cosign_home(self, statement: dict, time_us: Optional[int] = None) -> dict:
+        """Check a home's `prismpath-home-generation/1` statement and cosign it, or raise Refused.
+
+        The rule is `home_generation.head_refusal`: a home's generation never goes down and one generation means one
+        floor, unless the owner signed a reset from the generation the witness holds. A refusal changes nothing. The new
+        head is on disk before the cosignature is returned, as for a root."""
+        problem = home_generation.statement_problem(statement, self.home_authorities.values())
+        if problem:
+            raise Refused(problem, f"the home statement is refused ({problem})")
+        key = home_generation.head_key(statement["home"])
+        head = self.state.get(key)
+        refusal = home_generation.head_refusal(head, statement)
+        if refusal:
+            raise Refused(*refusal)
+        cosignature = home_generation.make_cosignature(
+            self.key, statement, int(time_us) if time_us is not None else rs.now_us())
+        state = dict(self.state)
+        state[key] = home_generation.next_head(head, statement, cosignature)
+        self._save(state)
         self.state = state
         return cosignature
 

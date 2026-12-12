@@ -67,6 +67,12 @@ NONE_HW = ("none", "the C target certifies the declared subset of the predicate 
 NONE_REPRO = ("none", "recorded Python bytes are the reference: the Rust test reads this corpus, Python writes it")
 
 CONSUMERS: dict[str, dict[str, list[tuple]]] = {
+    "portable/agent_proxies": {
+        "py": [pytest("prismpath/tests/test_agent_proxies_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_agent_proxies", "prismpath-hotswap-rs/tests/test_agent_proxies.rs"),
+               cargo("prismpath-hotswap-rs", "test_agent_proxies_cross_language",
+                     "prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/canon2": {
         "py": [pytest("prismpath/tests/test_canon2.py")],
         "rs": [cargo("prismpath-rs", "test_canon2", "prismpath-rs/tests/test_canon2.rs")],
@@ -89,6 +95,22 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/context": {
         "py": [("generator", "prismpath/portable/gen_context_fixtures.py")],
         "rs": [cargo("prismpath-rs", "test_context", "prismpath-rs/tests/test_context.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/profile": {
+        "py": [pytest("prismpath/tests/test_profile_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_profile_corpus", "prismpath-hotswap-rs/tests/test_profile_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/zones": {
+        "py": [pytest("prismpath/tests/test_zones_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_zones_corpus", "prismpath-hotswap-rs/tests/test_zones_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/zone_hold": {
+        "py": [pytest("prismpath/tests/test_zone_hold_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_zone_hold_corpus", "prismpath-hotswap-rs/tests/test_zone_hold_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/sandbox": {
+        "py": [pytest("prismpath/tests/test_sandbox_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_sandbox_cross_language", "prismpath-hotswap-rs/tests/test_sandbox_cross_language.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/contract": {
         "py": [pytest("prismpath/tests/test_contract_corpus.py")],
@@ -126,6 +148,12 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")],
         "go": [("go", "prismpath-go/conformance_test.go")],
         "hw": [("make", "prismpath-hw/run_vectors.py")]},
+    "portable/hook_io": {
+        "py": [pytest("prismpath/tests/test_hook_io_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_hook_io", "prismpath-hotswap-rs/tests/test_hook_io.rs"),
+               cargo("prismpath-hotswap-rs", "test_hook_homes", "prismpath-hotswap-rs/tests/test_hook_homes.rs"),
+               cargo("prismpath-hotswap-rs", "test_hook_followers", "prismpath-hotswap-rs/tests/test_hook_followers.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/host_trace": {
         "py": [pytest("prismpath/tests/test_host_trace_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_host_trace", "prismpath-hotswap-rs/tests/test_host_trace.rs")],
@@ -147,12 +175,23 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/locked_flows": {
         "py": [pytest("prismpath/tests/test_causes_rs.py")],
         "rs": [("bin", "prismpath-rs/src/bin/conformance.rs"),
+               cargo("prismpath-rs", "test_locked_flows", "prismpath-rs/tests/test_locked_flows.rs"),
                cargo("prismpath-rs", "test_engine_cross_language", "prismpath-rs/tests/test_engine_cross_language.rs")],
         "js": [("node", "run_p1_conformance.mjs", "prismpath/portable/run_p1_conformance.mjs")],
         "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/core_image": {
+        "py": [pytest("prismpath/tests/test_core_image_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_core_image", "prismpath-hotswap-rs/tests/test_core_image.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/widening_compare": {
+        "py": [pytest("prismpath/tests/test_widening_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_widening_compare", "prismpath-hotswap-rs/tests/test_widening_compare.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/merkle_consistency": {
         "py": [pytest("prismpath/tests/test_merkle_consistency.py")],
-        "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs")],
+        "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs"),
+               cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",
+                     "prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs")],
         "js": [("none", "no JavaScript consumer: the in page verifier checks receipt bundles, and the collector feed's "
                         "consistency proofs are checked by the console's Python feed reader")],
         "go": [NONE_GO], "hw": [NONE_HW]},
@@ -178,9 +217,23 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "rs": [cargo("prismpath-rs", "test_proof", "prismpath-rs/tests/test_proof.rs")],
         "js": [("node", "run_reach.mjs", "prismpath/portable/run_reach.mjs")],
         "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/disk": {
+        "py": [pytest("prismpath/tests/test_disk_rs.py")],
+        "rs": [cargo("prismpath-rs", "test_disk", "prismpath-rs/tests/test_disk.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/reading": {
+        "py": [pytest("prismpath/tests/test_reading_rs.py")],
+        "rs": [cargo("prismpath-rs", "test_reading", "prismpath-rs/tests/test_reading.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/gateway": {
+        "py": [pytest("prismpath/tests/test_gateway_rs.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_gateway", "prismpath-hotswap-rs/tests/test_gateway.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/receipts": {
         "py": [pytest("prismpath/tests/test_receipt_vectors.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_receipt_verify", "prismpath-hotswap-rs/tests/test_receipt_verify.rs"),
+               cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",
+                     "prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs"),
                cargo("prismpath-telemetry-rs", "test_receipts", "prismpath-telemetry-rs/tests/test_receipts.rs")],
         # the merkle and bundle cases, through merkle.mjs and Mission Control's verify.mjs; the rest are skipped
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")], "go": [NONE_GO], "hw": [NONE_HW]},
@@ -190,9 +243,39 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")],
         "go": [("go", "prismpath-go/conformance_test.go")],
         "hw": [NONE_HW]},
+    "portable/floor_trail": {
+        "py": [pytest("prismpath/tests/test_floor_trail_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_floor_trail", "prismpath-hotswap-rs/tests/test_floor_trail.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/edit_reader": {
+        "py": [pytest("prismpath/tests/test_edit_reader_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_edit_reader", "prismpath-hotswap-rs/tests/test_edit_reader.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/parse_facts": {
+        "py": [pytest("prismpath/tests/test_parse_facts_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_parse_facts", "prismpath-hotswap-rs/tests/test_parse_facts.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/run_store": {
+        "py": [pytest("prismpath/tests/test_run_store_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/safety": {
         "py": [pytest("prismpath/tests/test_safety_vectors.py")],
-        "rs": [("none", "the content guard is outside the kernel by design (prismpath-rs/CONFORMANCE.md, scope boundary)")],
+        "rs": [cargo("prismpath-rs", "test_guard_conformance", "prismpath-rs/tests/test_guard_conformance.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/guard": {
+        "py": [pytest("prismpath/tests/test_guard_rust_parity.py")],
+        "rs": [cargo("prismpath-rs", "test_guard_conformance", "prismpath-rs/tests/test_guard_conformance.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/home_generation": {
+        "py": [pytest("prismpath/tests/test_home_generation_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_home_generation_cross_language",
+                     "prismpath-hotswap-rs/tests/test_home_generation_cross_language.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/verify_proofs": {
+        "py": [pytest("prismpath/tests/test_verify_proofs_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",
+                     "prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "telemetry/boundary": {
         "py": [pytest("prismpath/telemetry/tests/test_boundary_parity.py")],
@@ -238,6 +321,13 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "telemetry/replay": {
         "py": [pytest("prismpath/telemetry/tests/test_profile_corpora.py")],
         "rs": [cargo("prismpath-telemetry-rs", "test_replay", "prismpath-telemetry-rs/tests/test_replay.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "telemetry/telemetry_tools": {
+        "py": [pytest("prismpath/telemetry/tests/test_telemetry_tools_corpus.py")],
+        "rs": [cargo("prismpath-telemetry-rs", "test_epoch_journal", "prismpath-telemetry-rs/tests/test_epoch_journal.rs"),
+               cargo("prismpath-telemetry-rs", "test_predicate_profile", "prismpath-telemetry-rs/tests/test_predicate_profile.rs"),
+               cargo("prismpath-telemetry-rs", "test_spiral_pack", "prismpath-telemetry-rs/tests/test_spiral_pack.rs"),
+               cargo("prismpath-preflight", "test_canary_corpus", "prismpath-preflight/tests/test_canary_corpus.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "telemetry/spiral": {
         "py": [pytest("prismpath/telemetry/tests/test_spiral.py")],

@@ -226,6 +226,17 @@ Every starter declares all of them. `prismpath agent status` and `prismpath agen
 policy without `path_control`, and an allowed shell call under a policy without the first three is refused
 because its sandbox cannot be built.
 
+## Rules that allow a comment edit
+
+A policy that declares `edit_kind` and `behaviour_preserving` can allow an edit that only changes a comment, a docstring or
+an annotation and ask about one that changes code. The manifest names the point (`policy.points: parse`), and the fields
+are declared beside the classifier's. The hook asks the point for every Write, Edit or MultiEdit of a Python file, and
+reads `comment`, `docstring`, `annotation` or `code` from the file's text before and after the change, with `true` for
+`behaviour_preserving` only when the two syntax trees are equal once documentation, annotations and the names of locals
+are set aside. A call that is not an edit of a Python file, a new file, a text that does not parse and anything the point
+cannot read give `code` and `false`, so a rule written as an allow on the inert values never holds for them. The rules are
+checked as the other evidence rules are, and a rule that decides `code` more permissively than `comment` is refused.
+
 ## What the rules cannot say
 
 * A field cannot be compared with another field, and a word cannot be ordered with `<` or `>`.

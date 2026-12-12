@@ -252,7 +252,11 @@ class AuditLog:
         with self._lock:
             on_disk = []
             with open(self.path, encoding="utf-8", newline="") as log_file:
-                for line in log_file.read().split("\n"):
+                try:
+                    text = log_file.read()
+                except UnicodeDecodeError:
+                    return False        # a file that is not UTF-8 is not the events in memory
+                for line in text.split("\n"):
                     if not line.strip():
                         continue
                     try:

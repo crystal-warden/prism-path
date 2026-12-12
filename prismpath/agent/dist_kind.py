@@ -56,6 +56,7 @@ DERIVED_MISMATCH = "dist:derived-mismatch"
 class AgentHomeAdapter(Adapter):
     """The adapter of one agent home at `home`. `home` is also the directory K2 looks in for an authority key."""
     kind = "agent"
+    reset_runs_fallback = True                         # C15: the reset runs the fallback policy as well as the floor
 
     def __init__(self, home, *, end_session=None, kill_session=None):
         self.home = str(home)

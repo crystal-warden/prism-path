@@ -10,7 +10,7 @@ symbols) and the routing (how symbols become a decision), so no bespoke, driftin
 Kept as a standalone adapter tool (no core change); a `prismpath decode` CLI alias would be a one-line
 wiring in `prismpath/cli.py` if desired.
 
-  python prismpath/telemetry/decode.py --flow <flow.md> --bits <stream-of-0s-and-1s | ->  [--json]
+  python -m prismpath.telemetry.decode --flow <flow.md> --bits <stream-of-0s-and-1s | ->  [--json]
 """
 from __future__ import annotations
 
@@ -21,15 +21,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Dict, List
 
-try:
-    import prismpath  # noqa: F401  installed or already on the path: leave sys.path alone
-except ImportError:  # run as a loose script from a clone: make the repo root importable
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
-from prismpath.telemetry import quantizer   # noqa: E402
-from prismpath.telemetry import wire        # noqa: E402
-from prismpath.telemetry import zeckendorf as zeck  # noqa: E402
-from prismpath.kernel.parser import parse  # noqa: E402
+from prismpath.telemetry import quantizer
+from prismpath.telemetry import wire
+from prismpath.telemetry import zeckendorf as zeck
+from prismpath.kernel.parser import parse
 
 
 def _show(value):

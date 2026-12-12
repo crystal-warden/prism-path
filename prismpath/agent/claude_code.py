@@ -42,7 +42,7 @@ quote. A Bash command is `unknown` when any of these holds: a shell operator (`|
 carriage return or a newline) anywhere in the string, any other character outside the grammar (a backslash,
 `~`, `{`, `#`, `!` or `^` outside quotes, any non ASCII or control character), a quote left open, a word after
 the first that starts with `~` or holds `{`, a `cwd` outside the workspace, or no word at all. This grammar
-replaced shlex on 2026-11-17 (owner decision): what it does not read is `unknown`, which agent_default asks
+replaced shlex on 2026-11-17 (design decision): what it does not read is `unknown`, which agent_default asks
 the person about.
 
 The shell expands an unquoted pattern on the disk and passes a quoted one as typed, which the words alone do not
@@ -99,6 +99,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath.reading import classifier
 from prismpath.reading import session_state
+from . import parse_evidence
 from .policy import DEFAULT_POLICY_PATH, Decision, Policy
 
 RECEIPT_PLACEHOLDER = "{receipt}"      # the caller replaces it with the receipt's id (fill_receipt)
@@ -362,15 +363,15 @@ def _list_call(name: str, tool_input: Dict[str, Any], cwd: str) -> Dict[str, Any
 
 
 # ----------------------------------------------------------------- the hazard scan
-_STRIP = frozenset("\\'\"")
+STRIP = frozenset("\\'\"")
 _NOT_WORD = re.compile(r"[^A-Za-z0-9_]")
-_TOKEN_SEPS = frozenset("=:,{}") | SHELL_OPERATORS
+TOKEN_SEPS = frozenset("=:,{}") | SHELL_OPERATORS
 
 
 def _tokens(text: str) -> List[str]:
     out, cur = [], []
     for char in text:
-        if char.isspace() or char in _TOKEN_SEPS:
+        if char.isspace() or char in TOKEN_SEPS:
             if cur:
                 out.append("".join(cur))
             cur = []
@@ -381,17 +382,17 @@ def _tokens(text: str) -> List[str]:
     return out
 
 
-_SCAN_GLOB = frozenset("*?[]")
+SCAN_GLOB = frozenset("*?[]")
 SCAN_INSTALLERS = {**{name: tuple(subs) for name, subs in classifier.INSTALLERS.items()},
                    "apt": ("install",), "apt-get": ("install",), "brew": ("install",), "dnf": ("install",),
                    "yum": ("install",), "apk": ("add",), "pipx": ("install",), "conda": ("install",), "port": ("install",)}
-_GIT_RANK = {"none": 0, "push": 1, "mutating": 2, "network": 3, "unknown": 4}
+GIT_RANK = {"none": 0, "push": 1, "mutating": 2, "network": 3, "unknown": 4}
 
 
 def _path_token(token: str, workspace: str) -> bool:
     parts = token.split("/")
     return (token.startswith("~") or (token.startswith("/") and not (token == workspace or token.startswith(workspace + "/")))
-            or ".." in parts or ".toolchain" in parts or any(c in _SCAN_GLOB for c in token)
+            or ".." in parts or ".toolchain" in parts or any(c in SCAN_GLOB for c in token)
             or len(token) > classifier.MAX_PATH or "\x00" in token)
 
 
@@ -422,7 +423,7 @@ def _git_scan(tokens: List[str]) -> str:
     op = "none"
     for at, token in enumerate(tokens):
         here = _git_op_of(tokens[at + 1:]) if os.path.basename(token) == "git" else "none"
-        if _GIT_RANK[here] >= _GIT_RANK[op]:
+        if GIT_RANK[here] >= GIT_RANK[op]:
             op = here
     return op
 
@@ -433,14 +434,14 @@ def _git_scan(tokens: List[str]) -> str:
 SCAN_WRITERS = frozenset({"rm", "rmdir", "mv", "cp", "ln", "chmod", "chown", "chgrp", "touch", "mkdir", "dd", "truncate",
                           "shred", "tee", "install", "unlink", "tar", "unzip", "zip", "gzip", "gunzip", "patch", "vim",
                           "vi", "nano", "ed", "sed", "sort", "uniq", "xxd", "tree"})
-_GIT_WRITE_WORDS = frozenset(classifier.GIT_LOCAL_WRITE | classifier.GIT_MUTATING | {"reset"})
+GIT_WRITE_WORDS = frozenset(classifier.GIT_LOCAL_WRITE | classifier.GIT_MUTATING | {"reset"})
 
 
 def _writer_at(token: str, rest: List[str]) -> bool:
     base = os.path.basename(token)
     return (base in SCAN_WRITERS
             or (base == "find" and any(arg in classifier.FIND_EFFECTS for arg in rest))
-            or (base == "git" and any(arg in _GIT_WRITE_WORDS for arg in rest)))
+            or (base == "git" and any(arg in GIT_WRITE_WORDS for arg in rest)))
 
 
 def _redirects(text: str) -> bool:
@@ -503,7 +504,7 @@ def hazard_scan(command: str, workspace: str, cwd: Optional[str] = None,
                 config: Optional[classifier.Config] = None) -> Optional[Dict[str, Any]]:
     """The reading of a Bash command the grammar does not read, when its text shows a hazard; None when the
     scan finds nothing (the command then keeps the unknown reading and asks)."""
-    text = "".join(char for char in command if char not in _STRIP)
+    text = "".join(char for char in command if char not in STRIP)
     words = [word for word in _NOT_WORD.split(text) if word]
     tokens = _tokens(text)
     kill = any(word in ("pkill", "killall", "kill") for word in words)
@@ -518,7 +519,7 @@ def hazard_scan(command: str, workspace: str, cwd: Optional[str] = None,
                   for token in tokens)
     traversal = any(".." in token.split("/") for token in tokens)
     toolchain = any(".toolchain" in token.split("/") for token in tokens)
-    glob = any(any(c in _SCAN_GLOB for c in token) for token in tokens)
+    glob = any(any(c in SCAN_GLOB for c in token) for token in tokens)
     long = any(len(token) > classifier.MAX_PATH or "\x00" in token for token in tokens)
     git = _git_scan(tokens)
     control = _control_evidence(text, tokens, cwd or workspace, config or classifier.Config.for_workspace(workspace))
@@ -603,10 +604,11 @@ def edited_text(current: str, tool_name: Any, tool_input: Mapping[str, Any]) -> 
     return text
 
 
-def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
-    """{path: the text the call gives it} for the zone information point (`bind_edits`), by the path as the call names it: a
-    Write, Edit or MultiEdit read into `write_file` gives its file's new text, or None when that cannot be applied to
-    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the information point."""
+def edit_files(hook_input: Any, hc: HookCall) -> Dict[str, Optional[Tuple[str, str]]]:
+    """{path: (the file's text now, the text the call gives it)} by the path as the call names it, for a Write, Edit or
+    MultiEdit read into `write_file`; None for the path when the call cannot be applied to the file on the disk. Every
+    other call gives nothing. The zone information point reads the second text (`edit_texts`) and the parse information
+    point reads both (`parse_evidence.readings`)."""
     if hc.call.get("tool") != "write_file" or not isinstance(hook_input, dict):
         return {}
     raw = hc.call.get("args", {}).get("path")
@@ -616,10 +618,17 @@ def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
     try:
         with open(raw, "rb") as handle:
             current = handle.read().decode("utf-8")
-        return {raw: edited_text(current, hook_input.get("tool_name"), tool_input if isinstance(tool_input, dict)
-                                 else {})}
+        return {raw: (current, edited_text(current, hook_input.get("tool_name"),
+                                           tool_input if isinstance(tool_input, dict) else {}))}
     except (OSError, ValueError, AttributeError):
         return {raw: None}
+
+
+def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
+    """{path: the text the call gives it} for the zone information point (`bind_edits`), by the path as the call names it: a
+    Write, Edit or MultiEdit read into `write_file` gives its file's new text, or None when that cannot be applied to
+    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the information point."""
+    return {raw: (None if pair is None else pair[1]) for raw, pair in edit_files(hook_input, hc).items()}
 
 
 def bind_edits(information_point: Any, hook_input: Any, hc: HookCall) -> None:
@@ -703,6 +712,10 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     bind_edits(information_point, hook_input, hc)
     try:
         reading = decided_reading(hook_input, hc, config)
+        if parse_evidence.asked_by(policy):
+            # a policy that reads the parse information point's evidence is given what the point reads of the edit; a call
+            # with no text to read, and any doubt, gets the restrictive values the domain would have given
+            reading = {**reading, **parse_evidence.readings(reading, edit_files(hook_input, hc))}
         disagreements: Tuple[Dict[str, Any], ...] = ()
         if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
             # a policy that reads the Context Cloud fields reads them off the zone information point, with `zone_reach` from the

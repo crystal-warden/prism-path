@@ -112,3 +112,9 @@ def receipt_of(entry: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(receipt, dict):
         raise JournalLineUnreadable("the line has no receipt")
     return receipt
+
+
+def is_index(value: Any, index: int) -> bool:
+    """Whether a journal member is the integer `index`. `True` equals 1 and `False` equals 0 in Python, and a line
+    that spells its index as a boolean is not the line the writer wrote."""
+    return isinstance(value, int) and not isinstance(value, bool) and value == index

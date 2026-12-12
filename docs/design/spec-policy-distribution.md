@@ -16,7 +16,7 @@ the signed envelope every distributed artifact travels in, the messages, the sta
 a controller, revocation, rotation, the widening rule, clocks, first key provisioning, the heartbeat and
 the refusal causes.
 
-The owner decided these, and the rules below carry them out.
+These were decided, and the rules below carry them out.
 
 | Decision | Where it is enforced |
 |---|---|
@@ -34,9 +34,9 @@ The owner decided these, and the rules below carry them out.
 | Where refusing is not the safe answer, the engineer who installs PrismPath signs what a target always allows, what it falls back to and what no release may allow, on any kind. Refusal stays the default | IS1 to IS12, AF1 to AF10, FB1 to FB9, CL1 to CL7, OP1 to OP3, RC1 to RC4, H11 to H13, P4 |
 
 Out of scope. A PEP that has been compromised can lie in its state record, because the record says what
-the PEP claims. Hardware attestation would say more and is not designed here. A signature threshold above
-one is not in this version for the authority, though the format carries up to four signatures (S2) so it
-can be added without a new format. The install role has a threshold of its own (IS2).
+the PEP claims. Hardware attestation would say more and is not designed here. An authority
+threshold above one is in this version (S4, O5) and needs no new format, since the container already carries up
+to four signatures (S2). The install role has a threshold of its own (IS2).
 
 Stated limits. An authority key in the wrong hands can sign a `seq` so high that the stream cannot
 advance. TUF calls this a fast forward attack (TUF section 1.5.2) and recovers by having root rotate the
@@ -281,13 +281,21 @@ in the trust store or in the install record, that key is neither revoked nor ret
 verifies. A key id is a hint for finding
 the key and decides nothing by itself. An entry that does not count is skipped, as DSSE skips it.
 
-**S4.** An envelope is signed when the number of counting entries is at least the trust store's
-threshold. The threshold is 1 in this version for the role `authority`. The role `install` has its own
-(IS2), and one operator signature is enough for an answer (OP1).
+**S4.** An envelope is signed when the number of distinct keys with a counting entry is at least the trust
+store's threshold. For the role `authority` the threshold is 1, or 2 up to the number of authority keys the store
+holds that are neither retired nor revoked, and never above 4, the most signatures one envelope carries (S2). The
+anchor sets it when the PEP is provisioned (P2) and a rotation may change it (O5). A threshold of 1 is what every
+store held before, and it decides every envelope as it did. An entry by a key the store does not hold, by a
+retired or revoked key, or whose signature does not verify does not count, and it does not refuse an envelope
+that still reaches the threshold without it. A key id never repeats in a sealed envelope (S2), so no key counts
+twice, and an envelope that repeats one is `dist:bad-format` before any signature is read. The role `install` has
+its own threshold (IS2), and one operator signature is enough for an answer (OP1).
 
 **S5.** An envelope that is not signed is refused with one cause, the first of these that applies.
-`sig:revoked-key` when an entry verifies under a revoked or retired key. `sig:invalid` when an entry
-names a key the store holds and does not verify. `dist:unknown-key` otherwise.
+`dist:below-threshold` when the threshold is 2 or more and at least one entry counts, but fewer than the
+threshold. `sig:revoked-key` when an entry verifies under a revoked or retired key. `sig:invalid` when an entry
+names a key the store holds and does not verify. `dist:unknown-key` otherwise. A threshold of 1 never gives the
+first, since one counting entry signs the envelope.
 
 **S6.** The signature block is not signed. Adding, removing or reordering entries never changes the
 envelope id and never makes an unsigned envelope signed.
@@ -519,10 +527,10 @@ floor past them in the same list (R4). It cannot see a list drop a key it does n
 rotation adds, so it checks no signature by one (O2) and has no bound of K5 to reach, and a rotation that retires
 its key leaves it with no key that counts until it is provisioned again (section 14). It holds no controller key, so
 a `trust.controller` moves its trust sequence and nothing more, and it takes no controller statement (H9). Its
-expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It has no rollback and no Facet body (H5). Its scanner reads canonical
+expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It keeps one authority key, so it holds only an authority threshold of 1 (S4), and a trust document that asks for more is `dist:bad-format` and keeps nothing. It has no rollback and no Facet body (H5). Its scanner reads canonical
 bytes only, so where the reference says `document:not-canonical` it says `dist:bad-format`, and a member name of
 `meta` longer than 32 bytes or outside ASCII is `dist:bad-format` too. A board that cannot hold even this profile is
-not a PEP (owner decision 13).
+not a PEP (design decision 13).
 
 **B8.** A `commit` with a delay makes the release active at the PEP's own monotonic time plus the delay, so
 a group flips together without a shared clock, as the mesh does today with `FLIP_DELAY`.
@@ -549,7 +557,7 @@ cause reported and nothing is staged.
 | Rule | Check | Cause when it fails |
 |---|---|---|
 | V2 | The sealed container reads (S2), and the body is no longer than the larger of the PEP's two bounds (E6) | `dist:bad-format`, `dist:too-large` |
-| V3 | The signatures (S3 to S5) | `dist:unknown-key`, `sig:invalid`, `sig:revoked-key` |
+| V3 | The signatures (S3 to S5) | `dist:below-threshold`, `dist:unknown-key`, `sig:invalid`, `sig:revoked-key` |
 | V4 | The envelope reads (E1, E2, E5, E8, E11) | `document:not-canonical`, `dist:bad-format` |
 | V5 | `targets` holds this PEP's kind, `artifact` is one this kind uses or a trust kind, and `stream` is this PEP's stream or `@trust` for a trust kind. A `trust.revocation`, a `trust.rotation` or a `trust.controller` is for every PEP whatever `targets` says, because one trust sequence must count the same for all of them (R1). An install kind on this PEP's stream is one it uses (IS5). An `operator.answer` on this PEP's stream is one it uses when its kind has escalation, which is `agent`, `gateway` and `cfs` (AF2, OP1), and on `host`, `mesh` and `xdp` it is `dist:target-mismatch`. Then the signed `body_size` is within the bound for that artifact (E6), which is checked before any body is read (B9) | `dist:target-mismatch`, then `dist:too-large` |
 | V6 | Time (T3, T4, and X4 for a trust kind) | `dist:not-yet-valid`, `dist:expired` |
@@ -1013,14 +1021,20 @@ floor that list or an earlier one raised.
  "format":"prismpath.dist-rotation/1","retire":"<key id, or the empty string>"}
 ```
 
+A rotation may also carry `"threshold"`, an integer from 1 to 4, which sorts after `retire` (O5). A rotation
+without it leaves the threshold as it is, so every rotation sealed before keeps its bytes and its meaning.
+
 **O1.** A `trust.rotation` travels on `@trust` and its `seq` follows R1. Revocations and rotations share
 the one trust sequence, so their order is total.
 
 **O2.** A rotation is accepted only when its sealed envelope is signed under the store as it is now and
 also under the store as the rotation would leave it, which is TUF's rule for a new root (TUF 5.3.4). With
 a threshold of 1 that means a counting signature by a key the store trusts now and a valid signature by
-the key in `add`. A rotation signed only by keys the store does
-not know is `dist:unknown-key`. One that lacks the new key's signature is `dist:rotation-invalid`.
+the key in `add`. At a threshold of k it means k counting signatures by keys the store trusts now, and k valid
+signatures by keys of the store it leaves, the key in `add` among them. A rotation signed only by keys the store
+does not know is `dist:unknown-key`, and one with some counting signatures but fewer than k is
+`dist:below-threshold`. One that lacks the new key's signature, or that the keys it leaves do not sign k times, is
+`dist:rotation-invalid`.
 
 **O3.** On acceptance the PEP adds the new key. When `retire` names a trusted key, that key is retired.
 A retired key's signatures no longer count (S5), and a release already active under it stays active
@@ -1029,6 +1043,13 @@ until it expires or is replaced. `retire` that names an unknown key is `dist:rot
 **O4.** `add` is never the PEP's own instance key, never a key id on the revocation list, never a key
 the store has retired, since a retired key does not come back, and never a key the PEP holds or has
 retired in the role `install`, `operator` or `controller` (K4). Each is `dist:rotation-invalid`.
+
+**O5.** `threshold`, when a rotation carries it, is the threshold of the store the rotation leaves, signed under
+the threshold the store holds now (O2). It is `dist:bad-format` outside 1 to 4, and `dist:rotation-invalid` when
+the authority keys the store leaves, which are those it holds after `add` and `retire`, neither retired nor revoked,
+do not sign the envelope that many times, as when the threshold is above their number. The PEP holds it durably with the new key (O3). The rotation is the only message that changes it. A
+revocation that leaves fewer unrevoked authority keys than the threshold leaves the store unable to sign anything
+and fails closed, and the way back is a provisioning (P3).
 
 ## 12. Expiry
 
@@ -1817,7 +1838,7 @@ owner's decision of 2026-12-04 appended 173 after 172, which section 9.5 registe
 | Code | Name | Class | Meaning |
 |---|---|---|---|
 | 135 | `dist:bad-format` | authority | A sealed envelope, an envelope or a trust body that does not read as its format |
-| 136 | `dist:unknown-key` | authority | No signature by a key the trust store holds, or fewer than the threshold |
+| 136 | `dist:unknown-key` | authority | No counting signature by a key the trust store holds (S5) |
 | 137 | `dist:target-mismatch` | authority | The envelope is not for this PEP's kind, artifact set or stream |
 | 138 | `dist:body-mismatch` | authority | A body or a fetched blob whose size or SHA-256 is not the one named |
 | 139 | `dist:seq-replay` | authority | A `seq` below the floor, or at it with another envelope |
@@ -1855,6 +1876,7 @@ owner's decision of 2026-12-04 appended 173 after 172, which section 9.5 registe
 | 171 | `dist:floor-unable` | state | A matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, `zone_reach` was `unknown`, the runtime did not hold the action floor, or its escalation closed unanswered (AF12), and the controller's finding for it (AF13) |
 | 172 | `dist:reconcile-timeout` | state | A reconciling PEP passed its reconcile deadline, lapsed its held release and ran its kind's reset into `contained` (C14, C15), and the controller's finding while status 4 lasts (C17) |
 | 173 | `dist:bounds-missing` | state | A release refused at staging, at commit or at a rollback because the PEP does not hold both an action floor and a ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because the PEP holds no ceiling, and the cause its beat carries until it has held both (IS3, SI7) |
+| 178 | `dist:below-threshold` | authority | A sealed envelope with at least one counting authority signature and fewer than the threshold the trust store names (S4, S5, O2) |
 
 Reused as they are. `sig:invalid` (2), `sig:revoked-key` (3), `wire:codebook-mismatch` (51),
 `document:not-canonical` (103), and the causes of the artifact checks of section 3.
@@ -1899,9 +1921,9 @@ of open cases. Every pull request this table once listed as in review is merged.
 | 17, the older signed forms | #132 | - | - | - | none |
 | 21.1, install statements and install trust | #136, #139 | #141 | #133 | #154 | none. Case 164 is tested on `xdp` (#154) |
 | 21.1, install change statement (IS14, IS15) | #144 | #144 | #144 | - | none |
-| 21.2, action floor | #138 | #141 | #133, #146 | #154 | none. On the owner's ruling of 2026-11-25 case 272 is an `xdp` case, since a `host` floor has no runtime step (C6), and it is tested there. The `xdp` parts of cases 187, 193, 194 and 223 are built (#154) |
+| 21.2, action floor | #138 | #141 | #133, #146 | #154 | none. On the design ruling of 2026-11-25 case 272 is an `xdp` case, since a `host` floor has no runtime step (C6), and it is tested there. The `xdp` parts of cases 187, 193, 194 and 223 are built (#154) |
 | 21.3, fallback policy | #136 | #141 | #133, #146 | #154 | none. Case 202 in C is tested (#153) |
-| 21.4, ceiling | #136, #147 | #141, #147 | #133, #147 | #154 | none. Case 206 is built on the owner's ruling of 2026-11-25. The ceiling states the grammar a set may use, and it never narrows a category's values (CL4) |
+| 21.4, ceiling | #136, #147 | #141, #147 | #133, #147 | #154 | none. Case 206 is built on the design ruling of 2026-11-25. The ceiling states the grammar a set may use, and it never narrows a category's values (CL4) |
 | 21.4, lapse preview, warning and staged rollout (CL5 to CL7) | #144 | - | - | - | none |
 | 21.5, operator role and answers | #138 | refuses (OP1) | #140, #146 on `cfs` | #154 | none. The `xdp` part of case 225 is built (#154) and cases 230 and 235 in C are tested (#153) |
 | 21.6, receipts | #138 | #141 | #133, #146 | #154 | none beyond the cases above |
@@ -1909,7 +1931,7 @@ of open cases. Every pull request this table once listed as in review is merged.
 | Case 105, one policy on a host, an agent and a cFS table | #155 | - | #155 | - | none |
 | Cases 137 and 138, a release id that names an artifact not staged | built | #151 | built | - | none |
 | C durable state, an unsaved floor override and a failed save | - | - | #152 | - | none. It has no case number |
-| 21.8, state integrity (SI1 to SI11) | built | built (SI1 to SI10) | built (SI1 to SI9) | - | none. SI11 is the agent home's, Python only |
+| 21.8, state integrity (SI1 to SI11) | built | built (SI1 to SI11) | built (SI1 to SI9) | - | none. SI11 is the agent home's, built in Python and in Rust (`agent/floor.rs`, `floor_log.rs`) |
 
 Built with the `xdp` section (#154): the edge loads its action floor in every table it loads, as a floor
 node reached first, and counts the floor's passes as floor answers with no `would` and no override (AF7).
@@ -1937,9 +1959,9 @@ reports exactly the cause given, or none, and its state after is the one given. 
 not used. Cases 289
 to 293 run at the sealing tool and the controller, which are Python only (section 19), and 294 and 295
 are the change statement on every PEP that takes it. Cases 322 to 325 hold the domain a PEP decides in at every
-start, at V11, at the sealing tool and at the controller. Case 344 is the owner's decision of 2026-12-04, that
+start, at V11, at the sealing tool and at the controller. Case 344 is the design decision of 2026-12-04, that
 a PEP takes no release until it holds an action floor and a ceiling and that neither is withdrawn (IS3, IS6, IS10). Case 345 is
-the bound pair the owner decided the same day (IS16).
+the bound pair decided the same day (IS16).
 
 | # | Case | Expect | Rules | Runs on |
 |---|---|---|---|---|
@@ -2248,7 +2270,7 @@ the bound pair the owner decided the same day (IS16).
 | 320 | A restart midway, and a high epoch statement | the deadline does not move | C14 | P R |
 | 321 | A commit in `contained` with and without a widening from empty | refused, then `committed` | C16 | P R |
 | 322 | A `host` and a `mesh` PEP provisioned at install trust sequence 2 with an install part hold a fallback policy or an action floor, a release and floor counts, and restart built with the domain they were provisioned with, then with another. They are then given an anchor of the new domain at install trust sequence 1, an anchor with no install part, an anchor of the new domain at 2, sent the set they held at its old `seq` and one at a new `seq`, restarted, and restarted built with the old domain again. A PEP holding a ceiling list and a release goes through the same change, and the first is sent the old ceiling at a new `seq` with `widens` false and true. A PEP whose ceiling is lost goes through two domain changes, and one whose ceiling's blobs are lost through one. A provisioning with a statement staged in the old domain is cut before and after the new record is written. A reader of an `agent` PEP's state in another process, the hook, the egress proxy, the sandbox and the floor of an agent home, and the edge of an `xdp` PEP read their install record before and after the kind is built with another domain | nothing refused, then `refused` with `dist:install-lost`, an install id of zeros, install trust sequence 0 and the counts kept, no install set held, the release still deciding and a release `dist:install-lost`. Then `dist:trust-replay`, refused, provisioned with the counts kept, the old set `dist:seq-replay`, the new one `install-widened`, a start with nothing refused, then `dist:install-lost` again. The held ceiling is lost and a release `dist:install-lost` until the old ceiling comes back, `dist:widening-unsigned` with `widens` false and `install-widened` with it true. The lost ceiling stays lost through every change and start, every start reports it with `refused`, `dist:install-lost` and the ceiling's subject even when only its mark says so (SI7), and a release outside it is `dist:install-lost` and never commits until a ceiling at a new `seq` comes. The cut provisioning holds no old set and stages no old statement. Every reader reads the set before and none after, and the agent home's read is refused by its release with no floor receipt | P4, CL4, IS10, IS6, IS12, K4, H10, SI7 | P R C |
-| 323 | An `agent` PEP is sent a `policy.core` that declares the Context Cloud fields and reads `cc_certainty` at a value its information point gives, and one that reads a value the information point never gives. A `gateway` PEP is sent a `policy.core` whose rule names a method class its reading never gives, one that adds a field `tool` its reading does not have, and one that adds `zone_name` | staged, then `policy:out-of-domain` four times, each checked in the domain its own kind builds the policy in | 9.4, V11 | P |
+| 323 | An `agent` PEP is sent a `policy.core` that declares the Context Cloud fields and reads `cc_certainty` at a value its information point gives, and one that reads a value the information point never gives. A `gateway` PEP is sent a `policy.core` whose rule names a method class its reading never gives, one that adds a field `tool` its reading does not have, and one that adds `zone_name` | staged, then `policy:out-of-domain` four times, each checked in the domain its own kind builds the policy in | 9.4, V11 | P R |
 | 324 | The sealing tool is given a release `policy.core` that adds a field the held `agent` ceiling does not define and one with its grammar, a ceiling with a category an `agent` PEP is not built with, a fallback policy under the held ceiling that adds a field and one that does not, and with `--manifest` and `--ceiling` manifests whose rules are tighter than the ceiling, add a field and allow more, and under a ceiling whose `agent.zones` protects a name a manifest with no zone file and one whose zone file protects it. A controller that holds an `agent` ceiling, and one that holds none, is handed the release that adds a field and the one with the ceiling's grammar | `policy:out-of-domain` with nothing written, then sealed, `policy:out-of-domain` twice with nothing written, then sealed, then sealed, `policy:out-of-domain` and `dist:above-ceiling` with nothing written, then `dist:above-ceiling`, since the whole release is held as the PEP commits it, and sealed. The controller with the ceiling refuses the first with `policy:out-of-domain` and stores the second, and the one with none stores the first | CL4, CL2 | P |
 | 325 | A signed policy manifest whose rules declare the Context Cloud fields and read `cc_certainty` is sealed for `agent` and sent to an agent home that follows its stream. An `agent` PEP holding a ceiling that states those fields, and one holding a ceiling that does not, is sent the image. Two images that read `cc_certainty`, one tighter and one looser than a third, are compared with it, sent to an `agent` PEP under a ceiling that is the third, and sent with `widens` false to one whose active release is the third | sealed, the home commits the release and decides under a policy built with the Context Cloud information point, the first PEP applies the ceiling and stages the image, and the second refuses it with `policy:out-of-domain`. The tighter image is not larger, staged under the ceiling and staged with `widens` false, and the looser one is larger, `dist:above-ceiling` and `dist:widening-unsigned` | 9.4, V11, CL4, W1, CL1 | P |
 | 326 | A `host` and a `mesh` PEP that hold a ceiling and a release lose both copies of their install record and their marks file (in C the install part and the anchor part on both media), then start | `refused` `dist:install-lost`, frozen, no release commits, and never a start as a PEP that held no install part | SI3, IS10, P1 | P R C |
@@ -2262,8 +2284,8 @@ the bound pair the owner decided the same day (IS16).
 | 334 | A Python `host` PEP is provisioned over a release with each file step of the provisioning failing in turn | the state is `no-policy` after the first failed step, never `active` with the runtime withdrawn | SI7, P5 | P |
 | 335 | A `host` and a `mesh` PEP make a record whose counter write fails, then restart and make another | no record sent for the first, and every counter sent is above any sent before | SI9, H3 | P R C |
 | 336 | An `agent` home and a `gateway` home that follow a stream decide under a committed release, end the session, and are verified with `prismpath agent verify`, `prismpath gateway verify` and the Rust core evidence example, then with a line changed, a root signed by another key, and an attestation the anchor's keys did not sign | the run sealed with no authority key in the home, verified by all three, then each forgery refused | SI10, RC4, K2 | P R |
-| 337 | An `agent` home's floor answers three calls, then a receipt line is edited, the file cut, a line removed and the file removed | the chain verifies, then each change is found by `prismpath agent verify` | SI11, RC4 | P |
-| 338 | An `agent` home's floor spends its rate, then both copies of its rate counts are removed and then damaged | the call after each escalates with `dist:floor-rate`, never allowed | SI11, AF8 | P |
+| 337 | An `agent` home's floor answers three calls, then a receipt line is edited, the file cut, a line removed and the file removed | the chain verifies, then each change is found by `prismpath agent verify` | SI11, RC4 | P R |
+| 338 | An `agent` home's floor spends its rate, then both copies of its rate counts are removed and then damaged | the call after each escalates with `dist:floor-rate`, never allowed | SI11, AF8 | P R |
 | 339 | An `agent` home's floor receipt write stops half way, then the next call is answered | the first call refused with nothing spent, the next receipt on a line of its own with the chain whole | SI11 | P |
 | 340 | An `agent` home's action floor is replaced in the middle of a session, then the hook and the MCP proxy ask it | each answered by the new floor in its own run, and the file records only answers in force | SI11, AF1 | P |
 | 341 | An `agent` home's egress floor allows a host with no rate, then its receipt cannot be written, and the MCP proxy's floor cannot be asked | the receipt names the host, then the tunnel refused and the call refused, never decided by the release unseen | SI11, AF1 | P |
@@ -2285,6 +2307,20 @@ the bound pair the owner decided the same day (IS16).
 | 363 | The same with `test_roots` broken by a production import of a test module | `unknown`, exactly the answer without a contract, with the statement named broken on the journal line | AF1 | P |
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
+| 370 | A `host` PEP is sent a commit with a delay of 120 milliseconds, asked 119 milliseconds later and again at 120, and asked by another entry point after the time has come. Another is sent a delayed commit whose release expires inside the delay, and a delayed commit for a release that is not staged | not active at 119 and active at 120, and active after the next entry point. The expired release is dropped and a commit for it is `dist:not-staged`, and the one that is not staged is `dist:not-staged` at once | B8, C3 | P R |
+| 371 | A PEP whose trust store holds the authority keys A, B and C at a threshold of 2 is sent a release signed by A and B, and one signed by all three | accepted twice | S4 | P R C |
+| 372 | The same PEP is sent a release signed by A alone, and one signed by a key it does not hold alone | `dist:below-threshold`, `dist:unknown-key` | S4, S5 | P R C |
+| 373 | The same PEP is sent a sealed container that holds A's entry twice | `dist:bad-format`, since no key counts twice and a repeated key id is refused before any signature is read | S2, S4 | P R C |
+| 374 | The same PEP is sent a release signed by A and a key it does not hold, and one signed by A, B and a key it does not hold | `dist:below-threshold`, accepted | S3, S4, S5 | P R C |
+| 375 | The same PEP is sent a release signed by A and B with a bad signature by C, and one signed by A with a bad signature by C | accepted, `dist:below-threshold` | S3, S4, S5 | P R C |
+| 376 | The same PEP is sent a rotation that adds D and sets the threshold to 3, signed by A, B and D, one signed by A and D, one signed by A and B alone, one that sets 4 and is signed by A, B and D, one that sets 5, then a release signed by two keys and one by three under the store the first one leaves | accepted, `dist:below-threshold`, `dist:rotation-invalid`, `dist:rotation-invalid`, `dist:bad-format`, `dist:below-threshold`, accepted | O2, O5, S4 | P R C |
+| 377 | A `host` and a `mesh` PEP whose action floor has a rate of one override in a window spend it, then both copies of the rate counts are removed and then damaged, and the call after each is asked. A rate book written by the Python PEP, with its `answers` and `open` members, is read by the Rust PEP, and the book the Rust PEP wrote is read by the Python PEP | the release decides the call after each loss, never the floor again. Each runtime reads the other's book to the same counts and finds the same rate spent | SI11, AF8 | P R |
+
+Cases 371 to 376 are the authority threshold (S4, O5). The C core holds the threshold in its trust store and counts
+it as the others do. Its anchor reader takes a `threshold` of 1 to the number of keys and at most 4, its rotation reader
+takes the optional `threshold` member under O5, and it reports the same three causes. Its durable trust part writes the
+threshold only above 1, as a last four byte count, so a store at 1 keeps the bytes it had. A part that holds a count it
+cannot reach does not read, and the PEP then holds its trust store as lost.
 
 Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2301,13 +2337,13 @@ release may allow. The engineer signs all three with install keys, all three are
 the authority signs changes any of them. Every target kind has them. A PEP takes no release until it holds
 an action floor and a ceiling (IS3), and one that holds no fallback policy refuses as before.
 
-The owner decided these on 2026-11-23, and the rules below carry them out. Every kind takes install
+These were decided on 2026-11-23, and the rules below carry them out. Every kind takes install
 statements. An install statement can change over the transport on a stream whose install threshold is 2
 or more, and only by provisioning otherwise. A widening of an install set stands out and is acknowledged.
 A floor allow records what the release would have decided, and the engineer may sign a rate for it. The
 fallback policy decides while a PEP is `locked`. A cFS core run has one case per basis.
 
-The owner decided on 2026-12-04 that a policy cannot be checked as inside its bounds unless the PEP holds
+It was decided on 2026-12-04 that a policy cannot be checked as inside its bounds unless the PEP holds
 both an action floor and a ceiling. So a PEP refuses every release until it holds both, neither can be
 withdrawn, and losing either one freezes the PEP. The fallback policy stays optional (IS3, IS6, IS10).
 
@@ -2602,7 +2638,7 @@ would not bear out applies it unseen by any event, and what shows it is its inst
 not expect (H12).
 
 **IS16.** A bound pair. An action floor and a ceiling may be sent together as one signed change, a bound pair.
-The owner decided on 2026-12-04 that this is how a PEP of `agent`, `gateway` or `xdp` moves to another field set,
+It was decided on 2026-12-04 that this is how a PEP of `agent`, `gateway` or `xdp` moves to another field set,
 since a floor needs a ceiling it is inside and a ceiling must hold the held floor (CL1, CL3), so neither can move
 first. Every kind takes a pair. Every statement of the pair's ceiling carries in its `meta` `pair_seq` and
 `pair_release`, the `seq` and the release id of the pair's floor, and every statement of the floor carries those of
@@ -2721,7 +2757,7 @@ roots is bound once and looked up by name, and it narrows no walk at `widening_r
 reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
 file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
 to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure
-makes a reading `none`. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06). A review of the
+makes a reading `none`. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the design decision of 2026-12-06). A review of the
 held test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
 rests on what it cannot show: that the index is the program (links, ignored, oversize and compiled files, files added
 later), that a module has one name (a `src` layout, a script's directory, `PYTHONPATH`, a package's `__path__`), that
@@ -2845,9 +2881,11 @@ an obstacle would report the way clear and so allow its own resume. The layout g
 field a staleness bound in seconds, which is never 0, and a rule that tests a field whose value is
 absent or older than its bound is silent. The labels live with the layout. On `cfs` they are the kinds
 of the layout header, on `mesh` the layout compiled into the firmware, and on `host` the qualification
-envelope the tables are admitted under. The engineer writes the same labels as a layout document, a
-canon/2 list of each field's register, role, bounds and staleness bound, and gives it to the sealing
-tool and the controller, which is how they make the checks of AF9 and AF10. Its SHA-256 is `layout` in
+envelope the tables are admitted under. The engineer writes the same labels as a layout document, the
+`prismpath.dist-layout/1` canon/2 document whose `fields` give each field's `name`, `register`, `role`,
+bounds `min` and `max` and staleness bound `stale`, and gives it to the sealing
+tool and the controller, which is how they make the checks of AF9 and AF10. The cFS app and the mesh
+firmware write and hash these same bytes, and a test holds the C and Python bytes equal. Its SHA-256 is `layout` in
 the `meta` of a table floor, and a PEP refuses a floor whose `layout` is not the hash of the layout it
 was built with, with `dist:target-mismatch`. On `agent`, `gateway` and `xdp` the PEP reads every field
 from the request itself, so all of them are independent. The cFS app today takes a monitor staleness
@@ -3012,7 +3050,7 @@ PEP's own domain replaces the record, and one with no install part is refused wh
 domain, while the install record is lost, or while the ceiling is lost, whether or not any set is held (P4, SI5).
 So the
 domain a PEP decides in is the one the engineer installed it with. On a kind that can decide, the
-engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and the owner decided
+engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and it was decided
 on 2026-11-25 that it states that grammar explicitly. Its `fields` define every field a release or an
 install set may use. Each one is in the built domain, a category the PEP reads, a bool, or an int or a
 fixed field that states its floor and its ceiling as `min` and `max`. A category's values are the ones
@@ -3034,7 +3072,7 @@ its reading gives. On a kind that cannot
 decide, the domain is the layout the PEP was built for, and the list names the tables qualified for it.
 A PEP with no ceiling keeps the domain it was built with.
 
-The owner decided the next three rules on 2026-11-24. Ceilings come from the engineers. A narrower ceiling is
+It was decided the next three rules on 2026-11-24. Ceilings come from the engineers. A narrower ceiling is
 never a widening, so the controller offers it at once and it stays an emergency brake (IS12, H13). The check
 against a mistake, a ceiling too narrow or wrong that lapses a whole fleet, is made before the ceiling is signed,
 at the sealing tool, and never as a hold at the controller.
@@ -3222,7 +3260,7 @@ core keeps the same members in its anchor part, which is on both media already. 
 | `owed` | the install kinds whose event is owed, each with `install-applied` or `install-widened` (SI8) |
 | `sig` | an Ed25519 signature by the instance key over the DSSE encoding (S1) of the document without `sig`, with the payload type `application/vnd.prismpath.dist-witness` |
 
-Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A floor is the B-0026 sequence floor. It is kept outside the
+Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A floor is the sequence floor. It is kept outside the
 install record, so the clear of IS9 and a lost record never reach it. A rollback to an older
 set is a new statement at a higher `seq`.
 
@@ -3277,7 +3315,7 @@ subject of the lost kind, 3 for a ceiling and 0 for a lost record. A `beat` of a
 `dist:floor-lost` or in C `dist:save-failed`. A `beat` of a provisioned PEP that has never held the bounds it
 needs (IS3), in Python and Rust, carries cause `dist:bounds-missing`. A held PEP sets bit 5 as before (H8). These are the cause byte and the
 subject byte every record already has, so a frozen or held report adds no field and no byte, and a beat keeps its
-size. The fixed size beat of the contested profile (B-0024) carries the same two bytes in its padded slot, and its H19
+size. The fixed size beat of the contested profile carries the same two bytes in its padded slot, and its H19
 count field counts these records as it counts any other. `prismpath dist pep status` shows an `install` member with
 `frozen`, `bounds_missing`, `record_lost`, `ceiling_lost`, the lost kinds and the install id. A Python provisioning withdraws the
 runtime and then clears the releases it held in memory before any file step, as Rust does, so a file step that fails
@@ -3320,7 +3358,8 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 3. A line left half written by a cut is cut off before the next line is written, so no receipt is joined to a
    fragment.
 4. A floor whose rate counts no copy of which reads starts every window spent (AF8), as the C core does. A removed
-   rates file gives back no allow.
+   rates file gives back no allow. A `host`, `mesh` and `agent` PEP keep one rate book under one format name, and
+   a PEP writes the first book when its action floor is applied, so a book no copy of which reads later was lost.
 5. A floor replaced in the middle of a session is answered under the new floor in a run of its own, named by the new
    floor's policy hash, so the floor answers in every state (AF1) and the file never records an allow that was not
    in force.

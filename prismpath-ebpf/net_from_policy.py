@@ -97,9 +97,10 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-for extra in (REPO, REPO / "prismpath-hw", HERE):
-    if str(extra) not in sys.path:
-        sys.path.insert(0, str(extra))
+if __name__ == "__main__":      # run by path from a clone; imported by the package, nothing edits sys.path
+    for extra in (REPO, REPO / "prismpath-hw", HERE):
+        if str(extra) not in sys.path:
+            sys.path.insert(0, str(extra))
 
 import net_compile  # noqa: E402
 import net_swap  # noqa: E402

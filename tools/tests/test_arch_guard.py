@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import arch_guard, arch_kind_names
+from tools import arch_guard, arch_kind_names, arch_rust_layers
 
 ROOT = Path(arch_guard.ROOT)
 GUARD = ROOT / "tools" / "arch_guard.py"
@@ -795,3 +795,91 @@ def test_a_baselined_model_call_passes_and_a_second_one_is_a_new_line(tmp_path):
     assert guard(tmp_path)[0] == 0
     (tmp_path / "prismpath" / "alpha" / "model.py").write_text(CALLS_THE_PORT + "    return generate(prompt)\n")
     assert guard(tmp_path)[1]["baseline_new"]["model_calls"] == ["alpha/model.py :: run #2"]
+
+
+# ------------------------------------------------------------------------------- the Rust crate's layers
+RUST_CRATE = {
+    "lib.rs": "pub mod low;\npub mod mid;\npub mod top;\npub fn root_item() {}\n",
+    "low.rs": "use crate::root_item;\npub fn bottom() { root_item(); }\n",
+    "mid/mod.rs": "pub mod part;\nuse crate::low::bottom;\npub fn middle() { bottom(); }\n",
+    "mid/part.rs": "use super::middle;\nuse crate::{low, top::peak};\npub fn piece() { middle(); low::bottom(); }\n",
+    "top.rs": "use crate::mid::part::piece;\npub fn peak() { piece(); }\n",
+    "mid/lowpart.rs": "pub fn base() {}\n#[cfg(test)]\nmod tests {\n    use super::base;\n}\n",
+}
+
+
+def rust_tree(root: Path, replace=None, layers=None) -> Path:
+    """A tiny crate under `root` with three layers, and a config that holds only its `rust_layers`. `mid::part` sits in
+    the top layer and `mid::lowpart` in the bottom one, to show that one file of a directory can be higher or lower
+    than the rest of it."""
+    for name, source in {**RUST_CRATE, **(replace or {})}.items():
+        path = root / "crate_under_test" / "src" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    table = layers or [{"name": "low", "why": "the bottom", "modules": ["low", "mid::lowpart"]},
+                       {"name": "middle", "why": "the middle", "modules": ["mid"]},
+                       {"name": "top", "why": "the top", "modules": ["top", "mid::part"]}]
+    config = {"rust_layers": {"crate": "crate_under_test", "root_layer": "low", "layers": table}}
+    (root / "tools").mkdir(exist_ok=True)
+    path = root / "tools" / "arch_guard.config.json"
+    path.write_text(json.dumps(config))
+    return path
+
+
+def rust_findings(root: Path):
+    return arch_rust_layers.rust_layer_findings(str(root), json.loads((root / "tools" / "arch_guard.config.json").read_text()))
+
+
+def test_a_rust_crate_that_only_imports_downward_passes(tmp_path):
+    rust_tree(tmp_path)
+    assert rust_findings(tmp_path) == ([], [])
+
+
+def test_a_planted_upward_rust_import_fails(tmp_path):
+    rust_tree(tmp_path, replace={"low.rs": "use crate::top::peak;\npub fn bottom() { peak(); }\n"})
+    findings, problems = rust_findings(tmp_path)
+    assert problems == []
+    assert [(f["file"], f["line"], f["layer"], f["imports"], f["imported_layer"]) for f in findings] == [
+        ("crate_under_test/src/low.rs", 1, "low", "top", "top")]
+
+
+def test_an_upward_path_written_in_code_and_a_super_path_fail(tmp_path):
+    rust_tree(tmp_path, replace={"low.rs": "pub fn bottom() { crate::top::peak(); }\n",
+                                 "mid/mod.rs": "pub mod part;\npub fn middle() { self::part::piece(); }\n"})
+    findings, _problems = rust_findings(tmp_path)
+    assert sorted((f["file"], f["imports"]) for f in findings) == [("crate_under_test/src/low.rs", "top"),
+                                                                  ("crate_under_test/src/mid/mod.rs", "mid::part")]
+
+
+def test_a_use_tree_names_each_of_its_paths(tmp_path):
+    rust_tree(tmp_path, replace={"low.rs": "use crate::{root_item, mid::{middle, part::piece}};\npub fn bottom() {}\n"})
+    findings, _problems = rust_findings(tmp_path)
+    assert sorted(f["imports"] for f in findings) == ["mid", "mid::part"]
+
+
+def test_comments_strings_and_an_inline_test_module_are_not_imports(tmp_path):
+    source = ('// use crate::top::peak;\n/* crate::top::peak */\npub fn bottom() { let _ = "crate::top::peak"; }\n'
+              '#[cfg(test)]\nmod tests {\n    use super::*;\n    use super::bottom;\n}\n')
+    rust_tree(tmp_path, replace={"low.rs": source})
+    # the default `mid::lowpart` also holds a `use super::base` inside a `mod tests { }`, which is that file and not the
+    # directory above it, so a check that read it as the directory would find the bottom layer importing the middle one
+    assert rust_findings(tmp_path) == ([], [])
+
+
+def test_a_rust_module_in_no_layer_and_a_layered_module_that_is_gone_fail(tmp_path):
+    rust_tree(tmp_path, replace={"extra.rs": "pub fn extra() {}\n"})
+    _findings, problems = rust_findings(tmp_path)
+    assert problems == ["crate_under_test: the module extra is in no layer"]
+    layers = [{"name": "low", "why": "x", "modules": ["low", "vanished"]}, {"name": "top", "why": "y", "modules": ["mid", "top", "extra"]}]
+    rust_tree(tmp_path, layers=layers)
+    _findings, problems = rust_findings(tmp_path)
+    assert problems == ["crate_under_test: the layer low lists vanished, which is not a module of the crate"]
+
+
+def test_the_guard_fails_on_a_rust_upward_import(tree):
+    path = tree / "tools" / "arch_guard.config.json"
+    original = json.loads(path.read_text())
+    rust_tree(tree, replace={"low.rs": "use crate::top::peak;\npub fn bottom() { peak(); }\n"})
+    path.write_text(json.dumps({**original, "rust_layers": json.loads(path.read_text())["rust_layers"]}))
+    code, summary, out = guard(tree)
+    assert code == 1 and any(" imports top (top)" in problem for problem in summary["layer_problems"]), out

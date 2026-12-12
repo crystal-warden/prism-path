@@ -22,6 +22,7 @@ import pytest
 from prismpath.agent import landlock, sandbox_exec
 from prismpath.agent.profile import STRICTEST, Profile
 from prismpath.agent.sandbox_exec import SandboxUnavailable
+from prismpath.tests.landlock_layers_support import run_landlock_with_layers
 
 REQUIRE = os.environ.get("PRISMPATH_REQUIRE_LANDLOCK") == "1"
 ABI = landlock.abi_version()
@@ -212,7 +213,8 @@ def _adversary(arena, backend, **switches):
     (ws / "src" / "made.txt").unlink(missing_ok=True)
     hook = (str(ws / INSIDE_HOOK),)
     if backend == "landlock":
-        done = sandbox_exec.run_landlock("python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", control_paths=hook, **switches)
+        runner = run_landlock_with_layers if switches else sandbox_exec.run_landlock
+        done = runner("python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", control_paths=hook, **switches)
     else:
         done = sandbox_exec.run_backend("bwrap", "python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", mount=str(ws),
                                         control_paths=hook)
@@ -308,9 +310,36 @@ def test_landlocks_own_tcp_rules_alone_stop_a_tcp_connect(arena):
     result, done = _adversary(arena, "landlock", seccomp=False)
     assert result["connect"] is False and b"connect" in done.stderr
     assert result["unix"] is True       # Landlock does not handle a unix socket by path before ABI 9 (seccomp does)
-    bind = sandbox_exec.run_landlock(
+    bind = run_landlock_with_layers(
         "python3 -c \"import socket; socket.socket().bind(('127.0.0.1', 0))\"", arena["ws"], stdin=b"", seccomp=False)
     assert bind.returncode != 0 and b"PermissionError" in bind.stderr
+
+
+def test_no_production_signature_takes_a_layer_switch():
+    import inspect
+    for function in (landlock.enforce, landlock.run_landlock, sandbox_exec.run_landlock):
+        assert not {"net_rules", "seccomp", "scope_rules", "layers"} & set(inspect.signature(function).parameters)
+
+
+@needs_landlock
+def test_the_production_child_refuses_a_job_that_turns_a_layer_off_whatever_the_environment_says(arena):
+    import subprocess, sys
+    job_fields = {"command": "echo ran", "cwd": str(arena["ws"]), "env": {}, "abi": ABI, "nproc": 100, "rules": [],
+                  "layers": {"net_rules": True, "seccomp": False, "scope_rules": True}}
+    for environment in ({}, {"PRISMPATH_SANDBOX_TEST_LAYERS": "1"}):
+        r, w = os.pipe()
+        job = json.dumps({**job_fields, "errfd": w})
+        done = subprocess.run([sys.executable, "-I", str(landlock.RUNNER), "--landlock-child", job], pass_fds=(w,),
+                              capture_output=True, env={**os.environ, **environment})
+        os.close(w)
+        assert b"ran" not in done.stdout and b"refused" in os.read(r, 4096), environment
+        os.close(r)
+
+
+@needs_landlock
+def test_the_test_child_runs_with_a_layer_off_so_the_refusal_above_is_the_production_childs(arena):
+    done = run_landlock_with_layers("echo ran", arena["ws"], stdin=b"", seccomp=False)
+    assert done.stdout == b"ran\n"
 
 
 @needs_landlock
@@ -377,7 +406,7 @@ def test_a_background_process_does_not_outlive_a_command_that_returns(arena):
 
 @needs_landlock
 def test_the_process_limit_stops_a_fork_past_it(arena):
-    done = sandbox_exec.run_landlock("for i in $(seq 40); do sleep 5 & done; wait", arena["ws"],
+    done = sandbox_exec.run_landlock("for i in $(seq 300); do sleep 5 & done; wait", arena["ws"],
                                      Profile(max_processes=8, timeout_s=30), stdin=b"")
     assert b"retry" in done.stderr or b"Resource temporarily unavailable" in done.stderr or b"Cannot fork" in done.stderr
 
@@ -593,7 +622,9 @@ def _check_nested(arena, step, nested, session, backend):
     home = cli_tests._agent_dir(arena["home"])
     run = run_module.RunStore(home / commands.RUNS_DIR).get(session)
     entries = run._entries()
-    assert entries[0]["sandbox"] == {"profile_sha256": STRICTEST.hash(), "backend": backend}      # the receipt says which
+    sandbox = entries[0]["sandbox"]                                                              # the receipt says which
+    assert {key: sandbox[key] for key in ("profile_sha256", "backend")} == {"profile_sha256": STRICTEST.hash(), "backend": backend}
+    assert set(sandbox) == {"profile_sha256", "backend", "command_sha256"} and len(sandbox["command_sha256"]) == 64   # the second observer's digest
     seen = run.observations()
     assert len(seen) == 2 and seen[0]["profile_sha256"] == STRICTEST.hash()          # the adversary tool, then the control edit
     assert seen[0]["observed"]["backend"] == seen[1]["observed"]["backend"] == backend                                              # and so does the observation

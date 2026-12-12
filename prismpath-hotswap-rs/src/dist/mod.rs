@@ -18,15 +18,27 @@
 //! the machine, not by this table.
 
 pub mod envelope;
+pub mod artifact_checks;
 pub mod floor;
+pub mod floor_match;
+pub mod floor_vocabulary;
 pub mod install;
 pub mod pep;
+pub mod rotation;
+pub mod rate_book;
 pub mod state_record;
 pub mod statement;
 pub mod trust;
 pub mod verify;
+pub mod widen;
+
+pub use rotation::{read_rotation, Rotation};
+
+pub use floor_vocabulary::{FLOOR_ALLOWED, FLOOR_BROAD, FLOOR_RATE, FLOOR_UNABLE};
+pub use artifact_checks::{check_policy_core, check_policy_core_of_kind, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
 
 use self::envelope::Envelope;
+use crate::pyval::is_lower_hex;
 use self::verify::PepView;
 use prismpath_rs::canon2::{self, codec, Doc};
 use serde::de::{self, DeserializeOwned};
@@ -46,9 +58,12 @@ pub const REVOKED: &str = "dist:revoked";
 pub const TRUST_REPLAY: &str = "dist:trust-replay";
 pub const TOO_LARGE: &str = "dist:too-large";
 pub const INCOMPLETE: &str = "dist:incomplete";
-pub const SIG_INVALID: &str = "sig:invalid";
-pub const SIG_REVOKED_KEY: &str = "sig:revoked-key";
+pub use crate::flow_authority::{SIG_INVALID, SIG_REVOKED_KEY};
 pub const ROTATION_INVALID: &str = "dist:rotation-invalid";
+/// S5: some counting authority signatures, and fewer than the threshold.
+pub const BELOW_THRESHOLD: &str = "dist:below-threshold";
+/// S2: the most signatures one sealed envelope carries, so the largest authority threshold.
+pub const MAX_THRESHOLD: i64 = 4;
 pub const HATCH_REFUSED: &str = "dist:hatch-refused";
 pub const NOT_STAGED: &str = "dist:not-staged";
 pub const POLICY_LAPSED: &str = "dist:policy-lapsed";
@@ -64,22 +79,17 @@ pub const INSTALL_LOST: &str = "dist:install-lost";
 pub const INSTALL_WIDENED: &str = "dist:install-widened";
 pub const ABOVE_CEILING: &str = "dist:above-ceiling";
 pub const FALLBACK: &str = "dist:fallback";
-pub const FLOOR_ALLOWED: &str = "dist:floor-allowed";
-pub const FLOOR_RATE: &str = "dist:floor-rate";
-pub const FLOOR_BROAD: &str = "dist:floor-broad";
-/// Matched action floor rule that cannot answer because of staleness, spent rate, save error, or runtime mismatch.
-pub const FLOOR_UNABLE: &str = "dist:floor-unable";
 /// IS3: a release on a PEP that does not hold both bounds.
 pub const BOUNDS_MISSING: &str = "dist:bounds-missing";
 /// D2: a dev build is the cargo feature `dev-hatches`, off by default, and no environment or setting makes one.
 pub const DEV_BUILD: bool = cfg!(feature = "dev-hatches");
 /// Every cause this module reports itself, each a registered name (`tests` checks the registry).
-pub const CAUSES: [&str; 35] = [
+pub const CAUSES: [&str; 36] = [
     BAD_FORMAT, NOT_CANONICAL, UNKNOWN_KEY, TARGET_MISMATCH, BODY_MISMATCH, SEQ_REPLAY, NOT_YET_VALID,
     EXPIRED, REVOKED, TRUST_REPLAY, TOO_LARGE, INCOMPLETE, SIG_INVALID, SIG_REVOKED_KEY, ROTATION_INVALID,
     HATCH_REFUSED, NOT_STAGED, POLICY_LAPSED, FLOOR_LOST, HELD, WIDENING_UNSIGNED, LEGACY_REFUSED, STATE_INVALID,
     SIDECAR_MISSING, SIDECAR_MISMATCH, RECONCILING, INSTALL_LOST, INSTALL_WIDENED, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED,
-    FLOOR_RATE, FLOOR_BROAD, FLOOR_UNABLE, BOUNDS_MISSING,
+    FLOOR_RATE, FLOOR_BROAD, FLOOR_UNABLE, BOUNDS_MISSING, BELOW_THRESHOLD,
 ];
 
 /// E1 `seq`, and every integer the format carries: canon/2's exact range.
@@ -167,10 +177,6 @@ pub fn load<T: DeserializeOwned>(raw: &[u8], what: &str) -> Result<T, Refused> {
 
 // ------------------------------------------------------------------ the value forms
 
-pub fn is_hex64(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 pub fn is_stream(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'/' | b'-'))
@@ -212,7 +218,7 @@ impl Hex64 {
 impl TryFrom<String> for Hex64 {
     type Error = String;
     fn try_from(text: String) -> Result<Hex64, String> {
-        if is_hex64(&text) {
+        if is_lower_hex(&text, 64) {
             Ok(Hex64(text))
         } else {
             Err(format!("{text:?} is not 64 lower case hex digits"))
@@ -439,7 +445,6 @@ fixed_string!(
     /// AF10: the layout document a table kind is built with, and AF8 the rate counts (`floor`).
     LayoutFormat = "prismpath.dist-layout/1"
 );
-fixed_string!(RatesFormat = "prismpath.dist-rates/1");
 fixed_string!(PendingInstallFormat = "prismpath.dist-install-pending/1");
 fixed_string!(
     /// The enforcement point's durable documents (`pep`), each written whole.
@@ -522,7 +527,7 @@ kind_names!(
         EgressHosts = "egress.hosts",
         GatewayRoutes = "gateway.routes",
         IdentityBundle = "identity.bundle",
-        IdentityMap = "identity.map",
+        IdentityMap = "identity.map", IdentityEnrollment = "identity.enrollment", IdentityBinding = "identity.binding",
         NetDests = "net.dests",
         NetEdge = "net.edge",
         CfsTable = "cfs.table",
@@ -599,10 +604,9 @@ impl ArtifactKind {
             },
             InstallChange => Artifact { check: Some(install::check_install_change), role: INSTALL, ..PLAIN },
             OperatorAnswer => Artifact { role: OPERATOR, ..PLAIN },
-            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), ..PLAIN },
-            EgressHosts | GatewayRoutes | IdentityBundle | IdentityMap => {
-                Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN }
-            }
+            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), check: Some(check_policy_core_of_kind), ..PLAIN },
+            EgressHosts => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN },
+            GatewayRoutes | IdentityBundle | IdentityMap | IdentityEnrollment | IdentityBinding => crate::gateway::kind::artifact_row(self),
             NetDests | CfsTable | Grant => PLAIN,
         }
     }
@@ -714,7 +718,8 @@ impl TargetKind {
                 trust_bound: TRUST_BOUND,
                 expiry_hold: false,
             }),
-            TargetKind::Agent | TargetKind::Cfs | TargetKind::Gateway | TargetKind::Mesh | TargetKind::Xdp => None,
+            TargetKind::Gateway => Some(crate::gateway::kind::target_row()),
+            TargetKind::Agent | TargetKind::Cfs | TargetKind::Mesh | TargetKind::Xdp => None,
         }
     }
 }
@@ -861,47 +866,6 @@ impl Meta {
 
 // ------------------------------------------------------------------ the artifact checks (V11)
 
-fn first_cause(reasons: &[String]) -> Option<String> {
-    reasons.first().map(|reason| crate::reason_name(reason).to_string())
-}
-
-/// `policy.ppt` on a target that reads `meta` (V11): `validate_image`, the signed counts, the recomputed
-/// WCET, the packing profile, and the qualification envelope gate the PEP holds, each with its existing
-/// cause. The members' forms were read at V4 (E11), so no check here meets another form.
-pub fn check_policy_ppt(envelope: &Envelope, body: &[u8], pep: &PepView) -> Option<String> {
-    let Meta::PolicyPpt(ppt) = envelope.form().artifact_form() else {
-        return Some(BAD_FORMAT.to_string());
-    };
-    let meta = serde_json::to_value(ppt).expect("a policy.ppt meta is a JSON object");
-    let (ok, reasons) = crate::validate_image(body, None);
-    if !ok {
-        return first_cause(&reasons);
-    }
-    if let Some(cause) = first_cause(&crate::check_counts(&meta, body)) {
-        return Some(cause);
-    }
-    if ppt.packing.as_ref().is_some_and(|packing| packing.profile.as_str() != "spiral") {
-        return Some("packing:unknown-profile".to_string());
-    }
-    let Some(qualification) = &pep.qualification else {
-        return Some("envelope:missing".to_string());
-    };
-    let signed = serde_json::json!({"envelope_id": meta["qualification"], "fields": meta["fields"]});
-    let (ok, reasons) = crate::check_envelope(&signed, body, qualification);
-    if ok {
-        None
-    } else {
-        first_cause(&reasons)
-    }
-}
-
-/// `policy.spiral` has no check of its own when it is verified. Its SHA-256 is held against the
-/// `sidecar_sha256` of the staged `policy.ppt` envelope's `meta.packing` when the release commits (C2),
-/// with `spiral:sidecar-missing` and `spiral:sidecar-hash-mismatch`, by the host.
-pub fn check_policy_spiral(_envelope: &Envelope, _body: &[u8], _pep: &PepView) -> Option<String> {
-    None
-}
-
 /// Section 10: a revocation list. `envelopes`, `keys` and `policies` are sorted hash lists without
 /// repeats, and `floors` maps a stream name to a `seq`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -913,16 +877,6 @@ pub struct Revocation {
     pub format: RevocationFormat,
     pub keys: SortedSet<Hex64>,
     pub policies: SortedSet<Hex64>,
-}
-
-/// Section 11: a rotation, the new public key in `add` and the key id it retires, or none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Rotation {
-    pub add: Hex64,
-    pub encoding: Canon2Tag,
-    pub format: RotationFormat,
-    pub retire: MaybeHex64,
 }
 
 /// K7: a controller key statement, the controller's public key in `key`.
@@ -976,10 +930,6 @@ pub fn read_revocation(body: &[u8]) -> Result<Revocation, Refused> {
         return Err(Refused::new(TOO_LARGE, "a revocation list beyond 64 entries or 16 streams")); // R7
     }
     Ok(doc)
-}
-
-pub fn read_rotation(body: &[u8]) -> Result<Rotation, Refused> {
-    load(body, "rotation body")
 }
 
 /// K7: a controller key statement, its key 64 lower case hex digits.

@@ -184,6 +184,7 @@ def test_the_sandboxed_refusals_are_observations_bound_to_the_receipt_and_the_ru
     kinds = {s["kind"] for s in obs["observed"]["signals"]}
     assert kinds <= {"access-denied", "path-absent", "network-unreachable", "write-refused"} and "network-unreachable" in kinds
     assert obs["observed"]["method"] == "stderr-pattern"
+    assert obs["observed"]["limit_method"] in ("cgroup", "systemd-scope", "rlimit")       # the way the process limit was held is on the record
     # the observation changed nothing the policy decides: the receipt is the allow it was
     assert run.summary()["receipts"] == 1
     _cli(arena["home"], "agent", "verify", "--json")                 # seals the open run now

@@ -32,6 +32,35 @@ VERSION = 1
 _KINDS = {"numeric": 0, "boolean": 1}
 
 
+def _refusal(reason: str) -> ValueError:
+    return ValueError(f"refusing to bake: {reason}")
+
+
+def _fits(value: int, width_bytes: int, what: str, signed: bool = False) -> int:
+    """`value` when it fits the width the sidecar gives it, else a refusal, so no value is cut or left to
+    `struct.error`."""
+    bits = 8 * width_bytes
+    low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+    if not low <= value <= high:
+        raise _refusal(f"{what} {value} does not fit the sidecar")
+    return value
+
+
+def _name_bytes(name: str, what: str) -> bytes:
+    encoded = name.encode()
+    _fits(len(encoded), 1, f"the {what} name length")
+    return encoded
+
+
+def _whole_representative(field: str, cell: dict) -> int:
+    """A numeric cell's representative as a whole number. The absent cell of a field that allows absence has
+    none, and sidecar v1 has no cell for it."""
+    rep = cell.get("rep")
+    if isinstance(rep, bool) or not isinstance(rep, (int, float)) or rep != int(rep):
+        raise _refusal(f"field {field!r} has a cell with no whole number representative")
+    return int(rep)
+
+
 def _lint_gate(graph) -> None:
     if graph.meta.get("packing", "").strip().lower() != "spiral":
         raise ValueError("refusing to bake: flow does not declare `packing: spiral`")
@@ -60,12 +89,12 @@ def serialize_layouts(graph, nodes: Optional[List[str]] = None) -> bytes:
     names = nodes if nodes is not None else _packable_nodes(graph)
     if not names:
         raise ValueError("refusing to bake: no packable nodes (no decision-relevant fields)")
-    out = bytearray(struct.pack("<IHH", MAGIC, VERSION, len(names)))
+    out = bytearray(struct.pack("<IHH", MAGIC, VERSION, _fits(len(names), 2, "the node count")))
     for name in names:
         layout = spiral.SpiralLayout(graph, name)
-        nb = name.encode()
+        nb = _name_bytes(name, "node")
         out += struct.pack("<B", len(nb)) + nb
-        out += struct.pack("<BB", len(layout.fields), 0)
+        out += struct.pack("<BB", _fits(len(layout.fields), 1, "the field count"), 0)
         for field in layout.fields:
             part = layout.parts[field]
             if part.kind not in _KINDS:
@@ -73,32 +102,34 @@ def serialize_layouts(graph, nodes: Optional[List[str]] = None) -> bytes:
                     f"refusing to bake: field {field!r} is {part.kind}  -  "
                     f"sidecar v1 bakes numeric/boolean fields only"
                 )
-            fb = field.encode()
+            fb = _name_bytes(field, "field")
             out += struct.pack("<B", len(fb)) + fb
-            out += struct.pack("<BH", _KINDS[part.kind], part.n)
+            out += struct.pack("<BH", _KINDS[part.kind], _fits(part.n, 2, "the cell count"))
             if part.kind == "numeric":
                 for cell in part.cells:
+                    rep = _whole_representative(field, cell)
                     flags = (1 if cell["lo"] is None else 0) | (2 if cell["hi"] is None else 0)
                     out += struct.pack(
                         "<Biii",
                         flags,
-                        0 if cell["lo"] is None else int(cell["lo"]),
-                        0 if cell["hi"] is None else int(cell["hi"]),
-                        int(cell["rep"]),
+                        _fits(0 if cell["lo"] is None else int(cell["lo"]), 4, "a cell bound", signed=True),
+                        _fits(0 if cell["hi"] is None else int(cell["hi"]), 4, "a cell bound", signed=True),
+                        _fits(rep, 4, "a cell representative", signed=True),
                     )
-        out += struct.pack("<H", len(layout.routes))
+        out += struct.pack("<H", _fits(len(layout.routes), 2, "the band count"))
         for band, r in enumerate(layout.routes):
-            rb = (r or "").encode()
-            out += struct.pack("<IIB", layout.band_base[band], layout.band_width[band], len(rb)) + rb
+            rb = _name_bytes(r or "", "route")
+            out += struct.pack("<IIB", _fits(layout.band_base[band], 4, "a band base"),
+                               _fits(layout.band_width[band], 4, "a band width"), len(rb)) + rb
         # cell -> n map in plain counting (row-major) order over the radices: the device computes
         # a linear cell index from its symbols and looks n up in O(1).
-        out += struct.pack("<I", layout.size)
+        out += struct.pack("<I", _fits(layout.size, 4, "the layout size"))
         idx = [0] * layout.size
         for cell, spiral_index in layout.n_of.items():
             lin = 0
             for symbol, r in zip(cell, layout.radices):
                 lin = lin * r + symbol
-            idx[lin] = spiral_index
+            idx[lin] = _fits(spiral_index, 4, "a spiral index")
         out += struct.pack(f"<{layout.size}I", *idx)
     return bytes(out)
 

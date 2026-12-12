@@ -13,15 +13,13 @@
 //! narrow        AF9, AF10: whether a floor table is narrow, `dist:floor-broad` when it is not
 //! evaluate      the embedded evaluator (`ppt_eval.h`), the first edge of a node whose program holds
 //! ask           what one table answers one request, and with `floor` the floor's narrow reading of it
-//! Book          AF8: the durable rate counts of floor overrides, per floor rule
 //! ```
 //!
 //! A request is the register file the table indexes, a 4 byte node prefix then a type and a value per register,
 //! each a little endian `i32`, and the age in seconds of the value of each independent register (AF10). The floor
 //! reads nothing more (AF6).
 
-use super::{load, Canon2Tag, LayoutFormat, RatesFormat, Refused, BAD_FORMAT, FLOOR_BROAD, TARGET_MISMATCH};
-use crate::host::{atomic_write_private_bytes, HostError};
+use super::{load, Canon2Tag, LayoutFormat, Refused, BAD_FORMAT, FLOOR_BROAD, TARGET_MISMATCH};
 use prismpath_rs::canon2::codec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -194,25 +192,34 @@ fn atom_at(image: &[u8], at: usize) -> Option<AtomRow> {
     Some((usize::from(u16_at(image, at)?), *image.get(at + 2)?, i32::from(*image.get(at + 3)?), i32_at(image, at + 4)?))
 }
 
+/// The deepest tree a program may build. A program is a stack machine, so a few words make a tree as deep as the image
+/// is long (`NOT NOT NOT ...`), and the walks over a tree and its drop recurse. A deeper program reads as no table, which
+/// `narrow` refuses as `dist:floor-broad`.
+const MAX_TREE_DEPTH: usize = 64;
+
 fn program(image: &[u8], words: usize, offset: usize, count: usize) -> Option<Tree> {
-    let mut stack: Vec<Tree> = Vec::new();
+    let mut stack: Vec<(Tree, usize)> = Vec::new();
     for position in 0..count {
         let word = u16_at(image, words + WORD * (offset + position))?;
         match word {
-            word if word < 0x8000 => stack.push(Tree::Atom(usize::from(word))),
-            OPC_TRUE | OPC_FALSE => stack.push(Tree::Const(word == OPC_TRUE)),
+            word if word < 0x8000 => stack.push((Tree::Atom(usize::from(word)), 1)),
+            OPC_TRUE | OPC_FALSE => stack.push((Tree::Const(word == OPC_TRUE), 1)),
             OPC_NOT => {
-                let top = stack.pop()?;
-                stack.push(Tree::Not(Box::new(top)));
+                let (top, depth) = stack.pop()?;
+                stack.push((Tree::Not(Box::new(top)), depth + 1));
             }
             OPC_AND | OPC_OR => {
-                let (right, left) = (stack.pop()?, stack.pop()?);
-                stack.push(if word == OPC_AND { Tree::And(Box::new(left), Box::new(right)) } else { Tree::Or(Box::new(left), Box::new(right)) });
+                let ((right, right_depth), (left, left_depth)) = (stack.pop()?, stack.pop()?);
+                let tree = if word == OPC_AND { Tree::And(Box::new(left), Box::new(right)) } else { Tree::Or(Box::new(left), Box::new(right)) };
+                stack.push((tree, left_depth.max(right_depth) + 1));
             }
             _ => return None,
         }
+        if stack.last().is_some_and(|(_, depth)| *depth > MAX_TREE_DEPTH) {
+            return None;
+        }
     }
-    (stack.len() == 1).then(|| stack.pop().expect("one value"))
+    (stack.len() == 1).then(|| stack.pop().expect("one value").0)
 }
 
 fn read_table(image: &[u8]) -> Option<Table> {
@@ -308,7 +315,7 @@ pub fn narrow(image: &[u8], command: Option<i64>, layout: Option<&super::Hex64>,
 /// The register file after its 4 byte node prefix: (type, value) per field.
 fn registers(regs: &[u8]) -> Vec<(i32, i32)> {
     let body = regs.get(4..).unwrap_or_default();
-    body.chunks_exact(8).map(|chunk| (i32_at(chunk, 0).expect("four bytes"), i32_at(chunk, 4).expect("four bytes"))).collect()
+    body.as_chunks::<8>().0.iter().map(|chunk| (i32_at(chunk, 0).expect("four bytes"), i32_at(chunk, 4).expect("four bytes"))).collect()
 }
 
 fn holds(atom: AtomRow, registers: &[(i32, i32)]) -> bool {
@@ -386,31 +393,11 @@ pub struct Request {
     pub ages: BTreeMap<usize, i64>,
 }
 
-/// What one set answers one request: `allow` or `refuse`, or None when it cannot read it (silent), with the cause
-/// and the rule that answered, plus `unable_reason` when a matched action floor rule cannot answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answer {
-    pub outcome: Option<&'static str>,
-    pub cause: Option<&'static str>,
-    pub rule: Option<String>,
-    pub unable_reason: Option<&'static str>,
-}
+pub use super::floor_vocabulary::{
+    Answer, ALLOW, ESCALATE, REFUSE, UNABLE_INDEPENDENT_STALE, UNABLE_RATE_SPENT, UNABLE_RUNTIME_MISMATCH, UNABLE_SAVE_FAILED,
+};
 
-pub const ALLOW: &str = "allow";
-pub const REFUSE: &str = "refuse";
 pub const NO_EDGE: &str = "route:no-matching-edge";
-pub const UNABLE_INDEPENDENT_STALE: &str = "independent_field_stale";
-pub const UNABLE_RATE_SPENT: &str = "rate_spent";
-pub const UNABLE_SAVE_FAILED: &str = "save_failed";
-pub const UNABLE_RUNTIME_MISMATCH: &str = "runtime_floor_mismatch";
-
-impl Answer {
-    pub const SILENT: Answer = Answer { outcome: None, cause: None, rule: None, unable_reason: None };
-
-    pub fn allows(&self) -> bool {
-        self.outcome == Some(ALLOW)
-    }
-}
 
 /// First edge whose command-register equality test holds and that references an absent or stale independent field.
 fn matched_independent_unable(table: &Table, layout: &Layout, request: &Request) -> Option<usize> {
@@ -471,16 +458,11 @@ pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -
                 let layout = built.and_then(|body| read_layout(body).ok());
                 if let (Some(layout), Some(table)) = (layout, read_table(image)) {
                     if let Some(edge_index) = matched_independent_unable(&table, &layout, request) {
-                        return Answer {
-                            outcome: None,
-                            cause: None,
-                            rule: Some(format!("policy.ppt:{edge_index}")),
-                            unable_reason: Some(UNABLE_INDEPENDENT_STALE),
-                        };
+                        return Answer::unable(None, Some(format!("policy.ppt:{edge_index}")), UNABLE_INDEPENDENT_STALE);
                     }
                 }
             }
-            return Answer { outcome: Some(REFUSE), cause: Some(NO_EDGE), rule: None, unable_reason: None };
+            return Answer::decided(REFUSE, Some(NO_EDGE.to_string()), None);
         }
         Ok(Some((edge, _target))) => edge,
     };
@@ -491,66 +473,11 @@ pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -
             let Some(atom) = table.atoms.get(index) else { return Answer::SILENT };
             let Some(one) = layout.fields.iter().find(|one| one.register as usize == atom.0) else { continue };
             if one.role == "independent" && request.ages.get(&atom.0).is_none_or(|age| *age < 0 || *age > one.stale) {
-                return Answer {
-                    outcome: None,
-                    cause: None,
-                    rule: Some(format!("policy.ppt:{edge}")),
-                    unable_reason: Some(UNABLE_INDEPENDENT_STALE),
-                };
+                return Answer::unable(None, Some(format!("policy.ppt:{edge}")), UNABLE_INDEPENDENT_STALE);
             }
         }
     }
-    Answer { outcome: Some(ALLOW), cause: None, rule: Some(format!("policy.ppt:{edge}")), unable_reason: None }
-}
-
-// ------------------------------------------------------------------ AF8: the rate counts
-
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RatesDoc {
-    encoding: Canon2Tag,
-    format: RatesFormat,
-    rules: BTreeMap<String, (i64, i64)>,
-}
-
-/// AF8: the rate counts of one PEP, kept beside its install record in both copies (IS10). `rules` maps a floor rule
-/// to (window start, overrides counted in it). Every change is written before the PEP acts on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Book {
-    paths: [String; 2],
-    pub rules: BTreeMap<String, (i64, i64)>,
-}
-
-impl Book {
-    /// The book from the first copy that reads, or an empty one.
-    pub fn load(paths: [String; 2]) -> Book {
-        let rules = paths.iter().find_map(|path| std::fs::read(path).ok().and_then(|raw| load::<RatesDoc>(&raw, "rate counts").ok()));
-        Book { rules: rules.map(|doc| doc.rules).unwrap_or_default(), paths }
-    }
-
-    fn save(&self) -> Result<(), HostError> {
-        let doc = RatesDoc { encoding: Canon2Tag, format: RatesFormat, rules: self.rules.clone() };
-        let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("rate counts: {error}")))?;
-        for path in &self.paths {
-            atomic_write_private_bytes(path, &raw)?;
-        }
-        Ok(())
-    }
-
-    /// AF8: count one override of `rule` under `rate`, durably, and answer (window start, count after it), or None
-    /// when the rate is spent and nothing was counted. A fixed window of the PEP's own time starts once `window`
-    /// seconds passed since the start. A time before the start, a clock set back, keeps the window and its count.
-    pub fn spend(&mut self, rule: &str, rate: super::install::Rate, now: i64) -> Result<Option<(i64, i64)>, HostError> {
-        let (start, count) = self.rules.get(rule).copied().unwrap_or((0, 0));
-        let (start, count) = if count == 0 || now >= start + rate.window { (now, 0) } else { (start, count) };
-        if count >= rate.allows {
-            return Ok(None);
-        }
-        self.rules.insert(rule.to_string(), (start, count + 1));
-        self.save()?;
-        Ok(Some((start, count + 1)))
-    }
+    Answer::decided(ALLOW, None, Some(format!("policy.ppt:{edge}")))
 }
 
 /// Validate the signed `purpose` map on an action floor statement.
@@ -560,23 +487,4 @@ pub fn parse_purpose_meta(value: prismpath_rs::canon2::Doc) -> Result<BTreeMap<S
         return Err(serde::de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
     }
     Ok(map)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_clock_set_back_keeps_the_rate_window_and_its_count() {
-        // AF8, T1: a time before the window's start, a clock set back, grants no fresh allowance
-        let dir = std::env::temp_dir().join(format!("pp-book-{}", std::process::id()));
-        let paths = [dir.join("a/rates.json").display().to_string(), dir.join("b/rates.json").display().to_string()];
-        let mut book = Book::load(paths);
-        let rate = super::super::install::Rate { allows: 1, window: 60 };
-        let now = 1_800_003_600;
-        assert_eq!(book.spend("r", rate, now).unwrap(), Some((now, 1)));
-        assert_eq!(book.spend("r", rate, now - 100).unwrap(), None, "the window and its count stay");
-        assert_eq!(book.spend("r", rate, now + 60).unwrap(), Some((now + 60, 1)), "the next window allows again");
-        let _ = std::fs::remove_dir_all(dir);
-    }
 }

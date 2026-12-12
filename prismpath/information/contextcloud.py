@@ -11,7 +11,7 @@ the added code may name, or whose attribute it stores, is asked both ways. `_jud
 question that cannot be put or answered reads `unknown`, with its reason from `UNKNOWN_REASONS` and the question that
 caused it, in `stats["unknown_because"]` and `unknown_log` (which the hook puts on the decision's journal line).
 
-PrismPath does not allow an edit on Context Cloud's general reading (the owner's decision of 2026-12-06). Each round of
+PrismPath does not allow an edit on Context Cloud's general reading (the design decision of 2026-12-06). Each round of
 review found edits that reading answers `no` and that do reach protected code, so a `no` to every question is kept as
 evidence (`cc_certainty` `none`, `stats["context_cloud_said"]`) and `zone_reach` reads `unknown` with the reason
 `general_none_not_trusted`. `zone_reach` reads `none` in one way today, named in `_file`: the source text is
@@ -104,7 +104,7 @@ MAX_ENGINES = 63
 # as a value anywhere as implicitly run, and reads reflection or code run from a string as `unknown`, since either may
 # bind a special method to a function of another name. Version 5 missed top level code an import runs, a call resolved
 # for certain to one class that runs another class's method, outside code on its pure list that calls a plain method
-# of what it is handed, and a function reached by a name in a text (B-0044). Version 6 walks the first two, keeps such
+# of what it is handed, and a function reached by a name in a text. Version 6 walks the first two, keeps such
 # code off the pure list, counts a call of outside code that is not pure whatever it is handed, reads a name a text
 # spells as a value, and reads the builtins module and `sys.modules` under any name as dynamic code. Version 6 still
 # rested on lists of words and named only some of the files a `no` rests on (the review of version 6). Version 7 reads
@@ -1250,7 +1250,7 @@ class ContextCloudZones:
         self.stats["cached"] = not ask
         if not ask:
             return answers
-        deadline = started + budget
+        deadline = started + (budget if os.path.isfile(self.real_exe) else 30.0)   # a missing program fails at once, never late
         pool = ThreadPoolExecutor(max_workers=min(WORKERS, len(ask)))
         try:
             futures = {pool.submit(self._function, name, max(deadline - time.monotonic(), 0.001), direction):
@@ -1482,7 +1482,7 @@ class ContextCloudZones:
         if certainty == "none":
             if 1 + self._engines() < self._engine_agreement:
                 return "unknown"
-            # Context Cloud's general `none` is evidence, never an allow (the owner's decision of 2026-12-06)
+            # Context Cloud's general `none` is evidence, never an allow (the design decision of 2026-12-06)
             return "unknown" if getattr(self, "_general_none", False) else "none"
         if certainty not in ("likely", "certain") or RANK[certainty] < RANK[self._required_certainty]:
             return "unknown"
@@ -1697,7 +1697,7 @@ class ContextCloudZones:
         if not isinstance(edited, str):
             self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
-        # The two ways an edit reads `none`, and the only two (the owner's decision of 2026-12-06):
+        # The two ways an edit reads `none`, and the only two (the design decision of 2026-12-06):
         # 1. The source is identical: the old and new bytes decode, as Python decodes source, to the same text, so
         #    nothing a program can read of itself differs (`identical_source`). Any other difference, a blank line or
         #    a comment included, goes to the general reading.
@@ -1734,7 +1734,7 @@ class ContextCloudZones:
 
     def _held_test_roots(self, rel: str, reading: "editreach.EditReading") -> bool:
         """The second way an edit could read `none`: confined to the test roots of a held `test_roots` statement. It is
-        parked (the owner's decision of 2026-12-06) and returns nothing (False), so no contract statement allows an
+        parked (the design decision of 2026-12-06) and returns nothing (False), so no contract statement allows an
         edit. A review of it found 34 edits under held test roots that changed what protected code returns, in nine
         findings resting on assumptions the check cannot make: that the index is the program (links, ignored, oversize
         and compiled files, files added later), that a module has one name (a `src` layout, a script's directory,

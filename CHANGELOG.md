@@ -8,7 +8,7 @@ spec stable.
 
 ## [Unreleased]
 
-## [0.2.0] (2026-12-11)
+## [0.2.0] (2026-12-12)
 
 The first release since 0.1.0, and the first through Trusted Publishing. 0.1.1, 0.1.2 and 0.1.3 were tagged or
 staged but never uploaded, so this release carries everything listed under them below as well as the entries that
@@ -44,6 +44,95 @@ What changed since 0.1.0, in short:
 
 The detailed entries follow.
 
+### Added: the agent enforcement point in Rust (2026-12-11)
+
+- **The Rust hook decides a tool call as the Python hook does.** It reads a call into the classifier's reading, the
+  text half and the disk half, and decides it under every starter. A frozen corpus of what the Python hook takes in and
+  answers, `hook_io.json`, holds the recorded inputs, the adversary probes, generated calls for every tool, session
+  sequences, and homes with a zone, a recorded manifest or a followed stream. The Rust hook gives Python's answer on
+  every case.
+- **The Rust hook reads zones, manifest homes and stream follower homes.** It holds the per call sandbox profile and the
+  zone hold, asks a follower home's action floor first, counts its rate, and receipts each answer in the floor's
+  chained log and run. It runs Context Cloud as a subprocess, reads its index read only, and reads an edit with the
+  edit reader, ported from Python and held to it over a frozen corpus.
+- **The MCP proxy, the egress gate and the gateway run in Rust.** Each is held to a frozen corpus and to a live run
+  beside the Python one. The gateway's X.509 reader verifies P-256 and Ed25519 chains and refuses any other, so a chain
+  Python reads valid may read invalid in Rust, never the reverse.
+- **The Rust crates verify witness cosignatures, in-toto and DSSE envelopes, Sigstore bundles and OpenTimestamps
+  proofs** as Python does. `prismpath/ledgers/ots_proof.py` reads a proof in process and is the reference.
+- **Rust writes PEM keys, the signed audit log, root statements, the run store and its seal**, and Python verifies
+  them. A run that holds receipts from both hooks seals and verifies in both runtimes.
+- **The two enforcement points share one install format.** The Rust host PEP writes and reads Python's install part
+  byte for byte. A part in the old Rust form is refused as a part that cannot be read.
+- **`DIVERGENCES.md` lists every place the two differ, and each row names the test that holds it.**
+
+### Added: the parse point reads what an edit changes (2026-12-11)
+
+- **A policy can allow an edit that changes only a comment, a docstring or an annotation.** The `parse` information
+  point compares the syntax trees of a file before and after an edit and reads `edit_kind` (`comment`, `docstring`,
+  `annotation`, `code`) and `behaviour_preserving`. Both hooks ask it. A text that does not parse, is too big, or
+  declares an encoding other than UTF-8 reads as a code change that does not preserve behaviour.
+- **The Rust parser reads exactly the texts CPython 3.12 reads.** A fuzz run of 1.89 million texts found none that one
+  reads and the other refuses. `parse_facts.json` is a new frozen corpus both runtimes replay.
+- **A home whose policy reads the parse point is held to the dominance check** in both runtimes.
+
+### Added: an authority threshold, a native sandbox runner and an exact process limit (2026-12-11)
+
+- **A trust store may require K of its N authority keys to sign.** Python, the Rust host, the C core and the cFS app
+  count distinct keys alike, and a cFS fleet provisions end to end at K above 1. The minimal C target refuses K above 1.
+  Cause 178 `dist:below-threshold` is registered.
+- **`prismpath-sandbox-run` is a native sandbox runner**, so the Rust hook's rewrite no longer needs a Python
+  interpreter to run a command.
+- **The per call sandbox caps processes exactly** through a cgroup `pids.max` or a systemd scope's `TasksMax` where the
+  host allows either, and falls back to `RLIMIT_NPROC`. The method used is recorded with each run.
+- **`agent verify` holds the sandbox runner's own reports against the receipts.** A run the runner reports that no
+  receipt covers is cause 179 `agent:unreceipted-run`.
+- **The routing prefilter's entries expire**, a policy change invalidates them, and it keeps only the most recently used.
+
+### Changed: hardening from the code review (2026-12-11)
+
+- **No production sandbox entry can turn a layer of the confinement off.** Only the test support reaches the entry
+  that names layers.
+- **A lost or damaged rate book in the Rust host starts every window spent**, as in Python, C and the Rust agent floor.
+- **A reading that is not hex is refused at seal, and a bad Merkle leaf is refused**, never sealed as empty.
+- **The Gemara export cites the floor's own rule and refuses or marks evidence it cannot read**, never showing it as
+  clean.
+- **The MCP proxy answers a line over 4 MiB, or one nested past 900 levels, as a parse error and goes on**, in both
+  languages. The gateway refuses a request line of two words at once.
+- **Eight inputs that crashed the Python reference now refuse**, and a trailing line feed no longer passes as a run
+  store name or a witness run name.
+- **The control file walk stops at 20,000 entries and never follows a control name out of the workspace.** A link named
+  `.mcp.json` that pointed at `/` had made the hook walk the whole disk.
+- **Context Cloud's answer reads as failed, never as a timeout, when its program is not there.**
+
+### Changed: the Rust crates need Rust 1.97 (2026-12-11)
+
+- **`prismpath-rs`, `prismpath-telemetry-rs`, `prismpath-preflight` and `prismpath-hotswap-rs` declare
+  `rust-version = "1.97"`**, the toolchain the project is built and tested with. They declared 1.82 and 1.85.
+
+### Added: an agent home's generation held by an outside witness (2026-12-11)
+
+- **A home that names a witness is told apart from one put back or emptied.** The witness reads a third statement,
+  `prismpath-home-generation/1`, signed by the home's authority key, keeps one head per home, and refuses a generation
+  below the head or a second floor at the same generation. `agent init` and `agent zones set` report before they write
+  and change nothing when the witness does not answer, `agent doctor` and `agent verify` ask it live, and the hook
+  compares the home with the last answer the home kept and asks no one. A move backward on purpose is a reset signed by
+  the authority key (`agent init --reset-floor`, `agent witness-reset`). Causes 176 `agent:home-generation-older` and
+  177 `agent:home-emptied` are registered, and `home_generation.json` is a new frozen corpus both runtimes replay.
+  A home that names no witness behaves as it did.
+
+### Changed: the Rust Facet tools match the Python ones (2026-12-11)
+
+- **The Rust crates hold the predicate profile, the baked spiral sidecar, the durable epoch journal, the canary
+  verifier and the preflight privacy audit.** `prismpath/telemetry/conformance/telemetry_tools.json` is a new frozen
+  corpus (made by `gen_telemetry_tools_corpus.py`, no existing corpus changed) that both runtimes replay, and a journal
+  either one writes opens in the other.
+- **An acknowledgment tag in capital letters is refused in Rust, as it always was in Python.** The Rust check had
+  compared the two hex strings without regard to case.
+- **The cells of a categorical field in Rust follow the order the nodes were written in.** They had followed the order
+  of the node names, which differed from Python on a flow whose nodes were not in alphabetical order.
+- **The Rust preflight reports ties in the order they were met and says "N of M events encode", as Python does.**
+
 ### Changed: journal lines carry their format (2026-12-09)
 
 - **Each journal line a run writes names `prismpath.journal-line/1`.** This changes the bytes of every new journal, and
@@ -58,7 +147,7 @@ The detailed entries follow.
   second medium; the anchor part on both media in C). A removed, older, damaged or other node's record or marks file
   is `dist:install-lost` and frozen, never a PEP that held nothing. A whole older copy of every part is the one change
   a node cannot see itself.
-- **A provisioning over a lost install record starts each install sequence at the witness's floor (SI5, B-0026).** An
+- **A provisioning over a lost install record starts each install sequence at the witness's floor (SI5).** An
   old ceiling or fallback policy is `dist:seq-replay`, and a ceiling the mark names stays lost until a ceiling at a
   higher `seq` comes. Python and Rust state directories made before the witness read as lost once and need one
   provisioning.
@@ -93,11 +182,11 @@ The detailed entries follow.
 - **Case 122 runs on the profile.** A release on an ordered link is staged with its sealed envelope never held whole, and a chunk out of order drops the transfer with `dist:frame-invalid`. Every corpus case in the profile's reach answers as recorded but four, which answer as B12 says, and the full core's machine scripts in its reach sign the Python machine's records byte for byte.
 - **`prismpath-hw/esp-relay-c6/` is a relay of B10 for an ESP32-C6**, ESP-NOW on one side and a UART on the other, with no key in the image. Its forwarding code runs case 121 on the host, and it builds with ESP-IDF 5.4.4.
 - **`prismpath-hw/avr/ppt_uno_dist.c` and `make dist` build the profile for the Uno.** The build estimate of avr-size is in `prismpath-hw/avr/uno_dist_build_estimate.json`. It is not a measurement on the board. The flashing, the measurement and the PR 17c decision wait for the board pass of the week of 2026-11-30.
-- **The fleet harness has entries for the ESP32-C6 (`full`), its relay image (`cannot`) and the ATmega328P (`one-pass`)**, an AVR prober, and a run that never runs a `cannot` board as a PEP (owner decision 13).
+- **The fleet harness has entries for the ESP32-C6 (`full`), its relay image (`cannot`) and the ATmega328P (`one-pass`)**, an AVR prober, and a run that never runs a `cannot` board as a PEP (design decision 13).
 ### Added: every case of the distribution spec has its tests, and the trace lists are gone (2026-11-27)
 
-- **A ceiling states the grammar a release or an install set may use (CL4, case 206).** On the owner's ruling, the ceiling's `policy.core` defines each field a set may use, with `min` and `max` for an int, and never narrows a category's values. A set that uses a field the ceiling does not define, or defines one another way, is `policy:out-of-domain`, and so is a ceiling with a category the PEP was not built with or an int with no bounds.
-- **Case 272 is an `xdp` case (C6, C10, H14).** On the owner's ruling, a `host` floor has no runtime step, so the case runs where a new floor loads into the runtime. An `xdp` PEP whose floor load and withdrawal both fail names the floor before in every record until the withdrawal works, and a floor load that fails is never taken as a renewal.
+- **A ceiling states the grammar a release or an install set may use (CL4, case 206).** On the design ruling, the ceiling's `policy.core` defines each field a set may use, with `min` and `max` for an int, and never narrows a category's values. A set that uses a field the ceiling does not define, or defines one another way, is `policy:out-of-domain`, and so is a ceiling with a category the PEP was not built with or an int with no bounds.
+- **Case 272 is an `xdp` case (C6, C10, H14).** On the design ruling, a `host` floor has no runtime step, so the case runs where a new floor loads into the runtime. An `xdp` PEP whose floor load and withdrawal both fail names the floor before in every record until the withdrawal works, and a floor load that fails is never taken as a renewal.
 - **The trace test keeps no `PENDING` or `PARTIAL` lists.** Every case has its tests in each implementation its row names.
 
 ### Added: one release decided by a host, a proxy and a cFS table, shown by one policy hash (2026-11-25)
@@ -648,14 +737,14 @@ The detailed entries follow.
 - **`lake exe classifier-oracle`** and **`formal/diff/classifier_diff.py`** hold the Python to the model over the
   120 written hook inputs, the 51 adversary probes and 20,000 generated calls: no disagreement. The formal
   workflow runs it, and `tools/reproduce.sh` has the step `classifier-diff`.
-- **Behaviour change (owner decision).** A Bash command is split by a plain word grammar instead of `shlex`:
+- **Behaviour change (design decision).** A Bash command is split by a plain word grammar instead of `shlex`:
   plain words and quoted text, nothing else, so a backslash, an unquoted `~ { # ! ^`, any control or non ASCII
   character reads unknown and is asked about under `agent_default`. Signals, process ids, the pkill word
   boundary and `git tag -nN` are read in ASCII, the stricter reading. A call holding a lone surrogate reads
   unknown. No written hook input or adversary probe changed answer; on 20,000 generated commands 1,177 moved to
   ask (124). The classifier's disk reads are now one function (`classifier.disk_facts`), the mapping's three
   (`claude_code._inside`, `_same_dir`, `_exists`).
-- **Hazards outside the grammar stay refused (owner decision).** A Bash command that reads unknown is scanned on its
+- **Hazards outside the grammar stay refused (design decision).** A Bash command that reads unknown is scanned on its
   raw text (`claude_code.hazard_scan`, `formal/Classifier/Scan.lean`): a `pkill`/`killall`/`kill` word, a network
   word or a URL scheme, a token outside the workspace, a `..` or a `.toolchain` component sets the reading fields
   the refusal rules fire on; nothing found leaves it asking. Proved: each rule as stated, and under every shipped
@@ -854,7 +943,7 @@ A form posted from any web page reached `/api/v1/sprint/stop` and dropped the ST
 
 ### Changed, breaking: every Merkle tree is RFC 6962's, and a core run's stored flow must be its image's rendering (2026-11-14)
 
-The first consumer of the receipts and roots (the governed agents Journeyman pack) found that the shared tree
+The first consumer of the receipts and roots (a governed agents pack) found that the shared tree
 repeated the last node of an odd layer and used no domain prefix, so [a, b, c] and [a, b, c, c] had one root
 and only the stated leaf count told them apart, and that nothing held a core run's stored flow to its signed
 image (SPEC.md §8 "Merkle trees"; docs/design/spec-verified-core.md, section 11).
@@ -1661,7 +1750,7 @@ record, and some of them predate the upload.
   non-numeric string on a numeric field to 0 (the reference errors instead), so the Rust tool
   reports COERCED TO 0 per field and withholds READY. Seven integration tests against the
   compiled binary, including the coercion case; clippy clean. Published to crates.io as
-  `facet-preflight 0.1.0` on the owner's go; the registry-installed binary verified end to end
+  `facet-preflight 0.1.0` once cleared for release; the registry-installed binary verified end to end
   (`cargo install facet-preflight`, the name at publish time; since renamed, and the old crate
   deleted, see Changed above).
 - **facet-init, the migration drafter** (now `prismpath/telemetry/facet_init.py`; in the package it runs as `python -m prismpath.telemetry.facet_init`). Reads the
@@ -1962,7 +2051,7 @@ record, and some of them predate the upload.
   §1.5): PrismPath owns provable **routing** and governed code **execution** (the code-node sandbox);
   **content** safety is delegated to the model or an opt-in guard; the routing layer is the wrong place
   for a content filter. The content guard is therefore an **optional**
-  floor (`guard.py`, Journeyman's `guard.ts`), deliberately **not** embedded in the portable Rust/Go/JS
+  floor (`guard.py` and a TypeScript port of it), deliberately **not** embedded in the portable Rust/Go/JS
   kernels; each kernel's `CONFORMANCE.md` now states "a conformant kernel is not a content-guarded one."
 - **Mission Control rebuilt as a proving + observability command center**
   (`prismpath/mission_control/`, now a FastAPI package; run `python -m prismpath.mission_control`).

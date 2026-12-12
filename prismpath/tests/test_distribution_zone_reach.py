@@ -52,7 +52,7 @@ def _edit(world, rel, old, new):
 
 def _decide(world, information_point, hook, policy):
     """(what the information point read, the decision). A believed general `no` of Context Cloud is read `none` here, as the case
-    texts were written, and its reading is `unknown`, which escalates (the owner's decision of 2026-12-06)."""
+    texts were written, and its reading is `unknown`, which escalates (the design decision of 2026-12-06)."""
     result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, policy, information_point)
     return belief(information_point.stats, result.reading["zone_reach"]), result.decision.kind
 
@@ -329,7 +329,7 @@ def proj(tmp_path, home, image):  # noqa: F811
 
 
 def test_case_360_an_edit_to_a_test_file_under_a_held_test_roots_reads_unknown_and_is_asked(proj):
-    """case_360. The test roots way is parked (the owner's decision of 2026-12-06): no contract statement allows."""
+    """case_360. The test roots way is parked (the design decision of 2026-12-06): no contract statement allows."""
     result = _contract_decide(proj, "tests/test_app.py", "assert 1", "assert 2")
     assert (result.reading["zone_reach"], result.reading["zone_contract"]) == ("unknown", "none")
     assert result.decision.kind == "escalate" and result.decision.cause_code == 132
@@ -348,7 +348,7 @@ def test_case_361_a_production_import_of_a_test_module_reads_zone_contract_break
 
 
 def test_case_362_a_reverse_no_that_rests_on_a_held_test_roots_is_evidence_and_reads_unknown(proj):
-    """case_362. Context Cloud answers `no` using test_roots, and since the owner's decision of 2026-12-06 a general
+    """case_362. Context Cloud answers `no` using test_roots, and since the design decision of 2026-12-06 a general
     `no` does not allow an edit: it is kept as evidence and the reading is `unknown` (`general_none_not_trusted`)."""
     proj.say(answers={"pkg.app.run": "unknown", "<-pkg.app.run": "unknown",
                       "pkg.app.run+no_rebinding,test_roots": "no", "<-pkg.app.run+no_rebinding,test_roots": "no"})

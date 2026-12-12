@@ -1039,7 +1039,7 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
     assert excluded == [] and len(produced) > 1000
 
 
-# ------------------------------------------------------------------------------------------- B-0029: refuse looser terms
+# ------------------------------------------------------------------------------------------- refuse looser terms
 def _tree(agent):
     return (_files(agent), sorted(p.relative_to(agent).as_posix() for p in agent.rglob("*")))
 

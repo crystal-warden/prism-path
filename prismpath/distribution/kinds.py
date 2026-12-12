@@ -297,10 +297,12 @@ def check_mesh_table(_envelope, body: bytes, _pep) -> Optional[str]:
     return None if ok else _first_cause(reasons)
 
 
-def _trust_body(body: bytes, form: str, members: FrozenSet[str]) -> dict:
-    """A trust body read strictly as canon/2 with exactly `members` and `format` `form`, or `Refused`."""
+def _trust_body(body: bytes, form: str, members: FrozenSet[str], optional: FrozenSet[str] = frozenset()) -> dict:
+    """A trust body read strictly as canon/2 with exactly `members` and any of `optional`, and `format` `form`, or
+    `Refused`."""
     doc = load_canonical(body, f"{form} body")
-    if not isinstance(doc, dict) or set(doc) != members or doc["format"] != form or doc["encoding"] != canon.CANON2:
+    if (not isinstance(doc, dict) or not members <= set(doc) <= members | optional or doc["format"] != form
+            or doc["encoding"] != canon.CANON2):
         raise Refused(BAD_FORMAT, f"not a {form} body")
     return doc
 
@@ -312,6 +314,7 @@ def _sorted_hashes(value: Any) -> bool:
 REVOCATION_FORMAT = "prismpath.dist-revocation/1"
 REVOCATION_ENTRIES, REVOCATION_FLOORS = 64, 16       # section 10, R7
 ROTATION_FORMAT = "prismpath.dist-rotation/1"
+MAX_THRESHOLD = 4                                    # S2: the most signatures one sealed envelope carries
 WIDENING_FORMAT = "prismpath.dist-widening/1"
 CONTROLLER_FORMAT = "prismpath.dist-controller/1"
 
@@ -335,10 +338,14 @@ def read_revocation(body: bytes) -> dict:
 
 
 def read_rotation(body: bytes) -> dict:
-    """Section 11: a rotation, the new public key in `add` and the key id it retires, or the empty string."""
-    doc = _trust_body(body, ROTATION_FORMAT, frozenset({"add", "encoding", "format", "retire"}))
+    """Section 11: a rotation, the new public key in `add`, the key id it retires, or the empty string, and from O5 the
+    authority threshold it sets, 1 to 4, which a rotation without one leaves as it is."""
+    doc = _trust_body(body, ROTATION_FORMAT, frozenset({"add", "encoding", "format", "retire"}),
+                      frozenset({"threshold"}))
     if not is_hex64(doc["add"]) or not (doc["retire"] == "" or is_hex64(doc["retire"])):
         raise Refused(BAD_FORMAT, "rotation members")
+    if "threshold" in doc and not is_int(doc["threshold"], 1, MAX_THRESHOLD):
+        raise Refused(BAD_FORMAT, "a rotation threshold outside 1 to 4 (O5)")
     return doc
 
 

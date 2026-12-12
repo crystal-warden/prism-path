@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """gen_safety_conformance.py — freeze the guard's safety boundary as language-neutral vectors.
 
-`guard.py` is the security half of the onion. Journeyman needs the same boundary in TypeScript, and
+`guard.py` is the security half of the onion. A TypeScript consumer needs the same boundary, and
 any future adapter may need it in another language — so the boundary is exported as committed DATA,
 generated from the PYTHON reference, and any implementation can be validated bit-for-bit with nothing
 but a JSON reader:

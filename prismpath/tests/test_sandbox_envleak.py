@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Every bwrap entry point starts bwrap with an empty or minimal environment so nothing the caller holds
 reaches `/proc/1/environ` or any `/proc/*/environ` readable inside the sandbox, while the child still receives
-every variable the profile sets (B-0046)."""
+every variable the profile sets."""
 from __future__ import annotations
 
 import json
@@ -114,7 +114,7 @@ def _assert_no_decoy(data: dict, entry_point: str, *, expect_empty_proc1: bool =
 
 @needs_bwrap
 def test_caller_env_does_not_leak_into_bwrap_proc_environ(monkeypatch, capsys):
-    """Reproduce B-0046 across every PrismPath bwrap entry point and assert the decoy never enters /proc."""
+    """Reproduce the leak across every PrismPath bwrap entry point and assert the decoy never enters /proc."""
     monkeypatch.setenv(DECOY_KEY, DECOY_VAL)
     root = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="pp-envleak-"))
     ws = root / "ws"

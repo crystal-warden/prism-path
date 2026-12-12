@@ -10,9 +10,11 @@ mod common;
 #[path = "common/dist.rs"]
 mod dist;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use prismpath_hotswap_rs::dist::envelope as env;
-use prismpath_hotswap_rs::dist::pep::{Adapter, HostAdapter, Pep, PepError, PepStep, Release, HOLD, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Adapter, Pep, PepError, PepStep, Release, HOLD, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, StateRecord};
 use prismpath_hotswap_rs::dist::trust::TrustStore;
 use prismpath_hotswap_rs::dist::{ArtifactKind, Hex64, Stream, TargetKind};
@@ -563,14 +565,17 @@ impl Adapter for Unbuilt {
     }
 }
 
-/// case_111: X6, X10. A host has no HOLD setting, so a host PEP given one refuses to start, and so does an agent,
-/// a gateway and an xdp PEP, whose kinds have no enforcement point built here.
+/// case_111: X6, X10. A host has no HOLD setting, so a host PEP given one refuses to start, and so does a gateway PEP,
+/// whose row the verifier has and which has no HOLD either. An agent and an xdp PEP are refused as kinds with no
+/// enforcement point built here.
 #[test]
 fn case_111_a_host_an_agent_a_gateway_and_an_xdp_pep_refuse_to_start_with_hold() {
     let error = EnforcementPoint::with("111", test_key("I"), &["A"], HOLD).err().expect("a host PEP with HOLD refuses to start");
     assert!(matches!(&error, PepError::Refused(text) if text.contains("HOLD")), "{error}");
     let scratch = common::Scratch::new("dist_pep_111");
-    for kind in [TargetKind::Agent, TargetKind::Gateway, TargetKind::Xdp] {
+    let gateway = Pep::new(scratch.join("gateway").to_str().unwrap(), Unbuilt(TargetKind::Gateway), test_key("I"), Box::new(|| NOW), HOLD, true);
+    assert!(matches!(&gateway, Err(PepError::Refused(text)) if text.contains("HOLD")), "a gateway PEP with HOLD refuses to start");
+    for kind in [TargetKind::Agent, TargetKind::Xdp] {
         let started = Pep::new(scratch.join(kind.name()).to_str().unwrap(), Unbuilt(kind), test_key("I"), Box::new(|| NOW), HOLD, true);
         let expected = format!("no enforcement point of kind {} is built", kind.name());
         assert!(matches!(&started, Err(PepError::Refused(text)) if *text == expected), "{kind}");
@@ -817,17 +822,113 @@ fn a_stage_whose_write_fails_keeps_the_staged_release() {
     assert_eq!(rec!(enforcement_point, enforcement_point.pep.commit(STREAM, 1, &h(&old()), 0)).event, "committed");
 }
 
-/// B8: a commit with a delay is the frame binding's, which this crate does not build. It is refused, says so, and
-/// changes and reports nothing.
+/// A PEP whose monotonic clock the test moves, with the first release active and the second staged at seq 2.
+fn delayed(tag: &str, expires: i64) -> (EnforcementPoint, Rc<Cell<f64>>) {
+    let mut enforcement_point = EnforcementPoint::new(tag);
+    enforcement_point.commit_at(&old(), 1);
+    let monotonic = Rc::new(Cell::new(100.0));
+    let reading = monotonic.clone();
+    enforcement_point.pep.set_monotonic(Box::new(move || reading.get()));
+    let args = if expires == 0 { at(2) } else { Args { expires, ..at(2) } };
+    enforcement_point.stage(&ppt(&new(), &args), &new());
+    (enforcement_point, monotonic)
+}
+
+/// B8: a commit with a delay of 120 milliseconds keeps the old release until the PEP's own monotonic time passes
+/// the delay, then commits on the next entry point. It answers a `beat` now.
 #[test]
-fn a_commit_with_a_delay_is_refused() {
-    let mut enforcement_point = EnforcementPoint::new("delay");
-    enforcement_point.stage(&ppt(&old(), &at(1)), &old());
-    enforcement_point.pep.drain();
-    let refused = enforcement_point.pep.commit(STREAM, 1, &h(&old()), 250);
-    assert!(matches!(&refused, Err(PepError::Refused(text)) if text.contains("(B8)")), "{refused:?}");
-    assert!(enforcement_point.pep.drain().is_empty());
-    assert!(enforcement_point.pep.staged().is_some() && enforcement_point.pep.active().is_none());
+fn a_commit_with_a_delay_is_active_at_the_peps_time_plus_the_delay_and_not_before() {
+    let (mut enforcement_point, monotonic) = delayed("delay_due", 0);
+    let record = rec!(enforcement_point, enforcement_point.pep.commit(STREAM, 2, &h(&new()), 120));
+    assert_eq!((record.event, record.active_seq, record.staged), ("beat", 1, true));
+    assert!(enforcement_point.pep.has_due());
+    assert_eq!(enforcement_point.host_active(), json!(h(&old()).as_str()));
+    monotonic.set(100.119);
+    assert!(enforcement_point.pep.tick().unwrap().is_none());
+    assert_eq!(enforcement_point.pep.active().unwrap().seq, 1);
+    monotonic.set(100.120);
+    enforcement_point.pep.tick().unwrap();
+    assert_eq!((enforcement_point.pep.active().unwrap().seq, enforcement_point.pep.floor().seq), (2, 2));
+    assert_eq!(enforcement_point.host_active(), json!(h(&new()).as_str()));
+    assert!(!enforcement_point.pep.has_due());
+    assert!(enforcement_point.actions().contains(&"committed".to_string()));
+}
+
+/// B8: any entry point makes a commit whose time has come, not only a tick. A decision asks first.
+#[test]
+fn a_delayed_commit_falls_due_on_the_next_entry_point_that_checks_the_ground() {
+    let (mut enforcement_point, monotonic) = delayed("delay_entry", 0);
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 50).unwrap();
+    monotonic.set(101.0);
+    enforcement_point.pep.stage(&ppt(&newer(), &at(3)), &newer()).unwrap();
+    assert_eq!(enforcement_point.pep.active().unwrap().seq, 2);
+}
+
+/// B8 with C3: a staged release that expires inside the delay is dropped when the delay ends, never becomes
+/// active, and the floor stays where it was.
+#[test]
+fn a_delayed_commit_runs_its_checks_again_when_it_falls_due() {
+    let (mut enforcement_point, monotonic) = delayed("delay_expiry", NOW + 10);
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 500).unwrap();
+    enforcement_point.now.set(NOW + 10);
+    monotonic.set(101.0);
+    enforcement_point.pep.tick().unwrap();
+    assert_eq!((enforcement_point.pep.active().unwrap().seq, enforcement_point.pep.floor().seq), (1, 1));
+    assert!(enforcement_point.pep.staged().is_none() && !enforcement_point.pep.has_due());
+    assert_eq!(enforcement_point.host_active(), json!(h(&old()).as_str()));
+}
+
+/// B8 with R5: a revocation of the staged envelope inside the delay drops it at once and nothing flips later.
+#[test]
+fn a_revocation_inside_the_delay_drops_the_release_before_it_falls_due() {
+    let (mut enforcement_point, monotonic) = delayed("delay_revoked", 0);
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 500).unwrap();
+    let staged: Vec<Hex64> = enforcement_point.pep.staged().unwrap().envelope_ids().into_iter().collect();
+    enforcement_point.revoke(1, &revocation(&staged, &[], &[], &[]));
+    monotonic.set(101.0);
+    enforcement_point.pep.tick().unwrap();
+    assert_eq!(enforcement_point.pep.active().unwrap().seq, 1);
+    assert!(enforcement_point.pep.staged().is_none() && !enforcement_point.pep.has_due());
+}
+
+/// B8 with A1: an abort that names the staged release drops it, so nothing flips when the time comes.
+#[test]
+fn an_abort_inside_the_delay_cancels_the_delayed_commit() {
+    let (mut enforcement_point, monotonic) = delayed("delay_abort", 0);
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 50).unwrap();
+    assert_eq!(rec!(enforcement_point, enforcement_point.pep.abort(STREAM, 2, &h(&new()))).event, "aborted");
+    monotonic.set(101.0);
+    enforcement_point.pep.tick().unwrap();
+    assert_eq!(enforcement_point.pep.active().unwrap().seq, 1);
+    assert!(!enforcement_point.pep.has_due());
+}
+
+/// B8: a delayed commit that would be refused now is refused now and sets nothing due. A release that is not staged
+/// answers `dist:not-staged`, and a second delayed commit replaces the first.
+#[test]
+fn a_delayed_commit_that_would_be_refused_now_is_refused_now_and_sets_nothing_due() {
+    let (mut enforcement_point, monotonic) = delayed("delay_refused", 0);
+    let refused = rec!(enforcement_point, enforcement_point.pep.commit(STREAM, 9, &h(&new()), 500));
+    assert_eq!(event_cause(&refused), ("refused", Some("dist:not-staged")));
+    assert!(!enforcement_point.pep.has_due());
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 500).unwrap();
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 10).unwrap();
+    monotonic.set(100.01);
+    enforcement_point.pep.tick().unwrap();
+    assert_eq!(enforcement_point.pep.active().unwrap().seq, 2, "the second delay replaced the first");
+}
+
+/// B8: a provisioning forgets a delayed commit, since the release it named is gone with the rest.
+#[test]
+fn a_provisioning_forgets_a_delayed_commit() {
+    let (mut enforcement_point, _monotonic) = delayed("delay_provisioned", 0);
+    enforcement_point.pep.commit(STREAM, 2, &h(&new()), 500).unwrap();
+    assert!(enforcement_point.pep.has_due());
+    let anchor = enforcement_point.anchor();
+    let fingerprint = enforcement_point.pep.provision(&anchor).unwrap();
+    assert!(enforcement_point.pep.has_due(), "an anchor waiting for its confirmation changes nothing");
+    enforcement_point.pep.confirm(&fingerprint).unwrap();
+    assert!(!enforcement_point.pep.has_due());
 }
 
 // ------------------------------------------------------------------ what a reconcile reports
@@ -946,7 +1047,7 @@ fn a_lapse_whose_report_fails_is_sent_later_and_audited_once() {
     enforcement_point.commit_at(&old(), 1);
     enforcement_point.pep.drain();
     enforcement_point.now.set(EXPIRES);
-    let log = std::path::PathBuf::from(&enforcement_point.pep.audit.path);
+    let log = std::path::PathBuf::from(&enforcement_point.pep.audit.path_text());
     set_mode(&log, 0o444);
     let failed = enforcement_point.pep.tick();
     set_mode(&log, 0o644);
@@ -1316,26 +1417,8 @@ fn a_confirm_whose_write_fails_after_the_withdrawal_holds_nothing() {
     assert_eq!(enforcement_point.pep.decide(|| "ran").unwrap().decision, None);
 }
 
-/// Runs one `commits` entry of the corpus on a host PEP provisioned from the entry's anchor, as the Python replay
-/// does: each `stage` step and each `commit` step at the entry's `now`. The cause of the last state record
-/// and the seq of the release active after it.
 fn replay_commit_entry(entry: &serde_json::Value, tag: &str) -> (Option<String>, i64) {
-    assert_eq!(entry["kind"], "host", "{}", entry["name"]);
-    let mut enforcement_point = EnforcementPoint::for_entry(tag, entry);
-    enforcement_point.now.set(entry["now"].as_i64().unwrap());
-    let mut last = None;
-    for step in entry["steps"].as_array().unwrap() {
-        let signed = if step["op"] == "stage" {
-            let (sealed, body) = (hex::decode(step["sealed"].as_str().unwrap()).unwrap(), hex::decode(step["body"].as_str().unwrap()).unwrap());
-            enforcement_point.pep.stage(&sealed, &body).unwrap()
-        } else {
-            let seq = step["seq"].as_i64().unwrap();
-            enforcement_point.pep.commit(STREAM, seq, &Hex64::try_from(step["policy_sha256"].as_str().unwrap().to_string()).unwrap(), 0).unwrap()
-        };
-        last = Some(enforcement_point.read(&signed));
-    }
-    let active = enforcement_point.pep.active().map_or(0, |release| release.seq);
-    (last.unwrap().cause, active)
+    replay_commit_steps(&mut EnforcementPoint::for_entry(tag, entry), entry)
 }
 
 fn commit_entries(case: i64) -> Vec<&'static serde_json::Value> {
@@ -1392,24 +1475,27 @@ fn case_138_an_update_whose_release_id_names_an_unstaged_artifact_keeps_the_old_
 }
 
 /// case_281: E8, V5, ID8. An envelope of `identity.bundle` or `identity.map` for target `gateway` is well formed, so
-/// a `host` PEP refuses it with `dist:target-mismatch` and not `dist:bad-format`, and an artifact name the closed
-/// list does not hold is `dist:bad-format`. Rust builds the `host` kind only, so the `mesh` refusal is the C core's and
-/// Python's, and the `gateway` PEP that accepts and reads the two bodies (ID1, ID2) is Python's; the names, the
-/// kinds' roles and their body bound are the format's, which Rust reads and writes as Python does.
+/// a `host` PEP refuses it with `dist:target-mismatch` and not `dist:bad-format`, a `gateway` PEP accepts it, and an
+/// artifact name the closed list does not hold is `dist:bad-format`. Rust builds the `host` kind's machine only, so the
+/// `mesh` refusal is the C core's and Python's, and the gateway half is the verifier's with a gateway's row (V5, V11).
 #[test]
 fn case_281_the_identity_kinds_are_artifacts_a_host_pep_reads_and_refuses_for_another_target() {
     use prismpath_hotswap_rs::dist::verify::{self, PepView};
     let enforcement_point = EnforcementPoint::new("281");
     let pep = PepView::new(TargetKind::Host, STREAM).unwrap();
-    assert!(PepView::new(TargetKind::Gateway, STREAM).is_err(), "Rust builds no gateway PEP");
-    let (bundle, map) = (canon2::write_json(&json!({"domains": {}, "encoding": "canon/2", "format": "prismpath.dist-identity-bundle/1"})).unwrap(),
-                         canon2::write_json(&json!({"encoding": "canon/2", "entries": [], "format": "prismpath.dist-identity-map/1"})).unwrap());
+    let gateway = PepView::new(TargetKind::Gateway, STREAM).unwrap();
+    // the bodies the gateway corpus holds: a bundle of two trust domains' CA certificates and an identity map
+    let corpus: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/tests/fixtures/gateway.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    let held = |section: &str| hex::decode(corpus["identity"][section][0]["body"].as_str().unwrap()).unwrap();
+    let (bundle, map) = (held("bundles"), held("maps"));
     for (artifact, body) in [(ArtifactKind::IdentityBundle, &bundle), (ArtifactKind::IdentityMap, &map)] {
         assert_eq!(ArtifactKind::from_name(artifact.name()), Some(artifact));
         let args = Args { targets: vec![TargetKind::Gateway], seq: 2, ..Args::default() };
         let sealed = seal(artifact, body, &args);
         let verdict = verify::verify(&sealed, body, enforcement_point.pep.trust(), &pep, NOW);
         assert_eq!(verdict.cause.as_deref(), Some("dist:target-mismatch"), "{artifact}");
+        // a gateway PEP takes it, since the gateway uses both identity kinds
+        assert_eq!(verify::verify(&sealed, body, enforcement_point.pep.trust(), &gateway, NOW).cause, None, "{artifact} on a gateway");
         // a trusted release for the host itself is no better: no host PEP uses an identity kind
         let for_host = seal(artifact, body, &Args { seq: 2, ..Args::default() });
         assert_eq!(verify::verify(&for_host, body, enforcement_point.pep.trust(), &pep, NOW).cause.as_deref(), Some("dist:target-mismatch"), "{artifact} for host");
@@ -1424,4 +1510,17 @@ fn case_281_the_identity_kinds_are_artifacts_a_host_pep_reads_and_refuses_for_an
     let resealed = env::seal(&raw, &[test_key("A")]).unwrap();
     assert_eq!(verify::verify(&resealed, &map, enforcement_point.pep.trust(), &pep, NOW).cause.as_deref(), Some("dist:bad-format"));
     assert_eq!(ArtifactKind::from_name("identity.other"), None);
+}
+
+/// case_370: B8, C3, the corpus half. Each delayed commit entry Python recorded, on a host, answers on the Rust PEP as
+/// Python records it: not active before the delay ends, active when it ends, made by the next entry point after the
+/// time, dropped when its release expires inside the delay, and refused at once when the release is not staged.
+#[test]
+fn case_370_the_corpus_delayed_commits_answer_on_the_rust_host_as_recorded() {
+    let entries = commit_entries(370);
+    assert_eq!(entries.len(), 5);
+    for entry in entries {
+        let (cause, active) = replay_commit_entry(entry, "370");
+        assert_eq!((cause.as_deref(), active), (entry["expect"]["cause"].as_str(), entry["expect"]["active_seq"].as_i64().unwrap()), "{}", entry["name"]);
+    }
 }

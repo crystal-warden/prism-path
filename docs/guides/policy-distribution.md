@@ -279,7 +279,9 @@ signed by the pinned authority key, and every receipt replayed through the refer
 must be the sealed receipts byte for byte, and every line of the outcomes file must hold its hash chain and fit the
 receipt it names. When the keys directory pins a witness as `witness.pub` or names one in `witness.url`, the run must
 also be witnessed as `agent verify` reads it, with a cosignature under the run's own name, so a run `agent verify`
-refuses exports nothing. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
+refuses exports nothing. With `--ask-witness URL` and `--run`, the export also asks that witness for the last root it
+cosigned for the run, and a run shorter than that root, or whose first receipts do not have it, exports nothing. The
+AuditLog summary then says what the witness answered. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
 Evidence that fails any check exports nothing, and the command exits 1 and names the check. A rewritten journal is
 never exported as Clear, and a forged outcome line is never exported as an approval.
 
@@ -389,7 +391,13 @@ cite, and its version is the full image hash. The id names the rules image and n
 image share it, and the manifest hash in the Policy's mapping reference is the release's identity. Its date and both of its timelines are the release's `not_before` and
 `expires`, since PrismPath evaluates and enforces in one decision. Its title is the manifest's id, stream and sequence,
 and its description is the manifest's `description` line when there is one. Its scope names the targets, the egress
-hosts and the protected names of the zone file and of `policy.cc_protected`. It imports nothing. It declares one Gate
+hosts and the protected names of the zone file and of `policy.cc_protected`. It also names the information points
+of `policy.points`, the git remotes of `policy.allowed_remotes` and the Context Cloud index file with its hash as
+technologies, and it lists the policy a release replaces as a mapping reference with its image hash. The terms that
+are a number, a word or a yes (`policy.max_processes`, `timeout_s`, `shell_many`, `local_model`, the Context Cloud
+freshness, certainty and engine agreement, `grant_classes`, `toolchain_dirs`, `ro_mounts`, and whether a release
+that replaces another widens it) have no typed field in a Gemara Policy, so one sentence of the description states
+each in the manifest's own key names. A term the manifest does not state is not written. It imports nothing. It declares one Gate
 method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
 for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
 `undetermined`, so every method a log of a run under that image names resolves to it. It also declares the kernel's
@@ -428,6 +436,10 @@ release's Policy.
 The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
+
+The Policy states the signed terms and does not make them hold. The sealing tool refuses a value key that no
+enforcement point holds yet, so a term the description states that no point holds is the signer's word and not a limit a
+point enforces.
 
 #### The AuditLog of a verified run
 
@@ -485,8 +497,8 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   `witness.pub` beside the other keys and the run verifies under it as `agent verify` reads it, with a cosignature in
   `receipts.roots.witness.jsonl` under the run's own name. Then the summary says a cut after the witness saw a root
   shows in this record, except a return of the whole run to an earlier seal the witness also cosigned, which shows only
-  by asking the witness with `prismpath agent verify --ask-witness`. A run the witness does not let verify exports
-  nothing. With no witness pinned the summary says a cut together with its seal files is not detectable from this
+  by asking the witness with `prismpath agent verify --ask-witness` or `prismpath dist export --ask-witness URL`. A run
+  the witness does not let verify exports nothing. With no witness pinned the summary says a cut together with its seal files is not detectable from this
   record. In both cases the record holds only what reached a receipt. Every seal asks the witness a home names in
   `witness.url` (`prismpath witness serve`), so a run is witnessed when its home names a witness that answered.
 

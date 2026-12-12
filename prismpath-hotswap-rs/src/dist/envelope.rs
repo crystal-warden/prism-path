@@ -236,7 +236,7 @@ pub fn unseal(sealed: &[u8]) -> Result<(&[u8], Vec<Entry>), Refused> {
     require((1..=MAX_ENVELOPE).contains(&size), "an envelope length")?;
     require(sealed.len() == start + LENGTH_SIZE + size, "a length other than its envelope")?;
     let entries: Vec<Entry> = sealed[HEADER_SIZE..start]
-        .chunks_exact(ENTRY_SIZE)
+        .as_chunks::<ENTRY_SIZE>().0.iter()
         .map(|chunk| {
             let mut entry = Entry { key_id: [0; KEY_ID_SIZE], signature: [0; SIGNATURE_SIZE] };
             entry.key_id.copy_from_slice(&chunk[..KEY_ID_SIZE]);

@@ -47,12 +47,12 @@ integral floats must serialize as integers or the spawn fixture fails on notatio
 ## Scope boundary
 
 Kernel conformance ≠ the guard. `safety.json` in the corpus dir belongs to the P0 **guard**
-(`guard.py` / Journeyman's `guard.ts`); an **optional** content floor, not a kernel feature. By design
-this crate implements **no content guard**: content safety is delegated to the model or an opt-in
-guardrail, while PrismPath owns provable routing and (where it runs code) governed execution (the
-code-node sandbox). Do not let "the Rust kernel is conformant" drift
-into a claim about content safety; a conformant kernel is not a content-guarded one. See
-`docs/design/spec-guard-onion.md` §1.5.
+(`guard.py` and a TypeScript port), an **optional** content floor and not a kernel feature. This crate
+carries a port of that guard in `src/guard`, behind the `guard` cargo feature (on by default, and a kernel
+build drops it with `default-features = false`). It is held to Python by `safety.json` and `guard.json`
+in `tests/test_guard_conformance.rs`. The kernel verdict above does not depend on it. Do not let "the Rust
+kernel is conformant" drift into a claim about content safety. A conformant kernel is not a content guarded
+one. See `docs/design/spec-guard-onion.md` §1.5.
 
 ---
 
@@ -71,7 +71,7 @@ measurably not."
 
 So it was measured. Either outcome pays: a pass would have given the spec its second independent
 implementation (the strongest credibility artifact a format can have; two kernels, one vector corpus,
-bit-for-bit) and Journeyman's Tauri backend a native evaluator with no JS bridge. A failure yields an
+bit-for-bit) and a Tauri backend a native evaluator with no JS bridge. A failure yields an
 itemized gap list for free. It failed, and below is the list.
 
 **Baseline for comparison:** the shipping JS port (`portable/prismpath.mjs`) is **CONFORMANT**;
@@ -113,10 +113,10 @@ requires `{path, stopped, pending_node, spawn}`; **3 of the 4 required output fi
 1. **The crate is not a drift risk against the Python reference.** It is a different, much smaller
    artifact wearing the same name: roughly half a predicate evaluator and none of an engine. "Drift"
    implies two implementations of one spec; this is one implementation and one sketch.
-2. **It cannot back Journeyman's Tauri backend today.** A native evaluator with no JS bridge remains
+2. **It cannot back a Tauri backend today.** A native evaluator with no JS bridge remains
    desirable, but it is a build, not a wiring job.
 3. **The conformant kernel to build on right now is `portable/prismpath.mjs`** (1067/1067, 27/27). Any
-   near-term flow work; e.g. running Journeyman's Guided Path as a real P0 flow; should target the
+   near-term flow work; e.g. running a guided path as a real P0 flow; should target the
    `.mjs` kernel, not this crate.
 
 ## What it would take to certify
@@ -139,3 +139,14 @@ are the real engine and should be attempted only once 1 to 3 are green.
 `evaluate_condition` collapses errors with `unwrap_or(false)`; correct at run time (a rejected edge is
 non-matching, never a crash) but it hides the distinction the corpus checks. No evaluator logic was
 changed; the crate's behaviour is reported as-is.
+
+## The guard onion (feature `guard`)
+
+The guard is not part of the portable kernel. `src/guard` is a second implementation of `prismpath/safety/guard.py`,
+`guard_semantic.py` and `guard_ledger.py`, a module of its own behind the `guard` feature, held to the frozen corpora:
+`safety.json` (the floor's verdict, rule, policy and citation on every case), and `guard.json` (the folding and its hash,
+the leftmost match of 274 policy pattern cases, what parsing a document yields and refuses, the benign and bypass corpora
+under the shipped floor, the semantic layer under a scripted embedder, and the bytes and Merkle root of the verdict
+ledger). `tests/test_guard_safety.rs`, `tests/test_guard_conformance.rs` and `tests/test_guard_pattern.rs` replay them,
+and `prismpath/tests/test_guard_rust_parity.py` has each runtime read the ledger the other wrote. Where Rust answers
+differently on purpose, DIVERGENCES.md says so.

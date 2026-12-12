@@ -141,7 +141,7 @@ Decided by the owner on 2026-11-16. Reading enforcer state from eBPF (pinned map
 
 The collector is a Rust program built on the existing loader and telemetry code (`prismpath-ebpf`, `prismpath-telemetry-rs`). It is the only component that holds `CAP_BPF`. It reads the enforcer's maps and ring buffer, seals receipts as the existing tools do, and exposes a narrow read only feed (a Unix socket locally, loopback for the console, and the same on a remote enforcer). It accepts no writes and no policy.
 
-The client is one set of plain ES modules served by the console, so it works in any browser, headless on a server, and ships as package data in the wheel and through the export. A desktop shell (Journeyman's Tauri shell) may later host the same client against the same API and attach to the collector's socket for a live local view and the operating system's keychain. It adds no second implementation of the console's logic, and nothing in WP0 to WP8 depends on it.
+The client is one set of plain ES modules served by the console, so it works in any browser, headless on a server, and ships as package data in the wheel and through the export. A desktop shell (a Tauri shell) may later host the same client against the same API and attach to the collector's socket for a live local view and the operating system's keychain. It adds no second implementation of the console's logic, and nothing in WP0 to WP8 depends on it.
 
 ### 3.2 One ASGI app, three interfaces, two postures
 

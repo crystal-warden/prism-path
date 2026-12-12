@@ -1,0 +1,4409 @@
+{
+ "about": "pure data of the OS sandbox bindings, from prismpath/portable/gen_sandbox_fixtures.py",
+ "bwrap_argv": [
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "strictest",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--symlink",
+    "usr/lib64",
+    "/lib64",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": true,
+    "workspace_dir": false
+   },
+   "name": "strictest with lib64",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--share-net",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--chdir",
+    "/workspace/src",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "src",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "host network",
+   "profile": {
+    "network": true
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--ro-bind",
+    "/etc",
+    "/etc",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--chdir",
+    "/workspace/src/deep",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "/src/deep/",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "two mounts and a limit",
+   "profile": {
+    "max_processes": 7,
+    "ro_mounts": [
+     "/usr",
+     "/etc"
+    ]
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--bind",
+    "{root}/proxy.sock",
+    "/tmp/.pp-egress.sock",
+    "--setenv",
+    "HTTPS_PROXY",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "https_proxy",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "HTTP_PROXY",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "http_proxy",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "NO_PROXY",
+    "",
+    "--setenv",
+    "no_proxy",
+    "",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "proxy model",
+   "profile": {
+    "net": "proxy_model"
+   },
+   "proxy_socket": "{root}/proxy.sock",
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--bind",
+    "{root}/proxy.sock",
+    "/tmp/.pp-egress.sock",
+    "--setenv",
+    "HTTPS_PROXY",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "https_proxy",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "HTTP_PROXY",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "http_proxy",
+    "http://127.0.0.1:3128",
+    "--setenv",
+    "NO_PROXY",
+    "",
+    "--setenv",
+    "no_proxy",
+    "",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "proxy allow through a link",
+   "profile": {
+    "net": "proxy_allow"
+   },
+   "proxy_socket": "{ws}/link-in/../../proxy.sock",
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": {
+    "unavailable": "the profile asks for a proxy and no proxy socket was given, so the command was not run"
+   },
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "proxy without a socket",
+   "profile": {
+    "net": "proxy_model"
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/",
+    "/",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "{ws}",
+    "--chdir",
+    "{ws}",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "whole host read only no workspace dir",
+   "profile": {
+    "ro_mounts": [
+     "/"
+    ]
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/",
+    "/",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--chdir",
+    "/workspace/src",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "src",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": true
+   },
+   "name": "whole host read only with workspace dir",
+   "profile": {
+    "ro_mounts": [
+     "/",
+     "/usr"
+    ]
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--bind",
+    "/",
+    "/",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "{ws}",
+    "--chdir",
+    "{ws}",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "whole host read write",
+   "profile": {
+    "host_write": true,
+    "ro_mounts": [
+     "/"
+    ]
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/",
+    "/",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/work",
+    "--chdir",
+    "/work",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "mount": "/work",
+   "name": "whole host with a custom mount",
+   "profile": {
+    "ro_mounts": [
+     "/"
+    ]
+   },
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/mnt/job",
+    "--chdir",
+    "/mnt/job/src",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "src",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "mount": "/mnt/job",
+   "name": "custom mount",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--bind",
+    "{ws}/.claude",
+    "/workspace/.claude",
+    "--bind",
+    "{ws}/.git",
+    "/workspace/.git",
+    "--bind",
+    "{ws}/.git/hooks",
+    "/workspace/.git/hooks",
+    "--ro-bind",
+    "{ws}/.claude/settings.json",
+    "/workspace/.claude/settings.json",
+    "--ro-bind",
+    "{ws}/CLAUDE.md",
+    "/workspace/CLAUDE.md",
+    "--ro-bind",
+    "{ws}/.git/config",
+    "/workspace/.git/config",
+    "--ro-bind",
+    "{ws}/.git/hooks/pre-commit",
+    "/workspace/.git/hooks/pre-commit",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "control_binds": [
+    "{ws}/.claude/settings.json",
+    "{ws}/CLAUDE.md",
+    "{ws}/.git/config",
+    "{ws}/.git/hooks/pre-commit"
+   ],
+   "control_dirs": [
+    "{ws}/.claude",
+    "{ws}/.git",
+    "{ws}/.git/hooks"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "control binds and dirs",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--ro-bind",
+    "{ws}/link-out",
+    "/workspace/link-out",
+    "--ro-bind",
+    "{ws}",
+    "/workspace/.",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "control_binds": [
+    "{root}/outside/file.txt",
+    "{ws}/missing",
+    "{ws}/link-out",
+    "{ws}"
+   ],
+   "control_dirs": [
+    "{ws}",
+    "{ws}/link-in",
+    "{ws}/link-out",
+    "{root}/outside",
+    "{ws}/missing",
+    "{ws}/CLAUDE.md"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "control entries that are skipped",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--ro-bind",
+    "{ws}/.toolchain",
+    "/workspace/.toolchain",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "toolchain",
+   "profile": {},
+   "toolchain": true,
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.toolchain"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--setenv",
+    "FOO",
+    "bar baz",
+    "--setenv",
+    "PATH",
+    "/opt/bin",
+    "--ro-bind",
+    "/etc/hosts",
+    "/etc/hosts",
+    "--ro-bind",
+    "/opt/a",
+    "/opt/a",
+    "--ro-bind",
+    "{root}/outside",
+    "/outside",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "env": [
+    [
+     "FOO",
+     "bar baz"
+    ],
+    [
+     "PATH",
+     "/opt/bin"
+    ]
+   ],
+   "extra_args": [
+    "--ro-bind",
+    "/etc/hosts",
+    "/etc/hosts"
+   ],
+   "extra_ro_binds": [
+    [
+     "/opt/a",
+     "/opt/a"
+    ],
+    [
+     "{root}/outside",
+     "/outside"
+    ]
+   ],
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "extra arguments and mounts",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ]
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{ws}",
+    "/workspace",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "workspace through a link",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ],
+   "workspace": "{root}/ws-link"
+  },
+  {
+   "answer": [
+    "/usr/bin/bwrap",
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--setenv",
+    "PATH",
+    "/usr/bin:/bin",
+    "--setenv",
+    "HOME",
+    "/tmp",
+    "--setenv",
+    "LANG",
+    "C.UTF-8",
+    "--setenv",
+    "GIT_CONFIG_NOSYSTEM",
+    "1",
+    "--setenv",
+    "GIT_AUTHOR_NAME",
+    "agent",
+    "--setenv",
+    "GIT_AUTHOR_EMAIL",
+    "agent@workspace.invalid",
+    "--setenv",
+    "GIT_COMMITTER_NAME",
+    "agent",
+    "--setenv",
+    "GIT_COMMITTER_EMAIL",
+    "agent@workspace.invalid",
+    "--ro-bind",
+    "/usr",
+    "/usr",
+    "--symlink",
+    "usr/bin",
+    "/bin",
+    "--symlink",
+    "usr/lib",
+    "/lib",
+    "--symlink",
+    "usr/sbin",
+    "/sbin",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--bind",
+    "{root}/not-there/x",
+    "/workspace",
+    "--chdir",
+    "/workspace",
+    "/usr/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "cwd": "",
+   "host": {
+    "usr_lib64": false,
+    "workspace_dir": false
+   },
+   "name": "a workspace that does not exist",
+   "profile": {},
+   "tree": [
+    {
+     "kind": "dir",
+     "path": "work"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.claude"
+    },
+    {
+     "kind": "file",
+     "path": "work/.claude/settings.json"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/config"
+    },
+    {
+     "kind": "dir",
+     "path": "work/.git/hooks"
+    },
+    {
+     "kind": "file",
+     "path": "work/.git/hooks/pre-commit"
+    },
+    {
+     "kind": "file",
+     "path": "work/CLAUDE.md"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/main.py"
+    },
+    {
+     "kind": "dir",
+     "path": "work/src/deep"
+    },
+    {
+     "kind": "file",
+     "path": "work/src/deep/leaf.txt"
+    },
+    {
+     "kind": "dir",
+     "path": "work/zone"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/held.txt"
+    },
+    {
+     "kind": "file",
+     "path": "work/zone/free.txt"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-in",
+     "target": "src"
+    },
+    {
+     "kind": "symlink",
+     "path": "work/link-out",
+     "target": "{root}/outside"
+    },
+    {
+     "kind": "dir",
+     "path": "outside"
+    },
+    {
+     "kind": "file",
+     "path": "outside/file.txt"
+    },
+    {
+     "kind": "file",
+     "path": "proxy.sock"
+    },
+    {
+     "kind": "symlink",
+     "path": "ws-link",
+     "target": "work"
+    }
+   ],
+   "workspace": "{root}/not-there/deeper/../x"
+  }
+ ],
+ "hook_input": [
+  {
+   "answer": {
+    "command": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w/src --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 5 -- 'ls -la'",
+    "description": "list",
+    "run_in_background": false,
+    "timeout": 5000
+   },
+   "hook_input": {
+    "cwd": "/w/src",
+    "tool_input": {
+     "command": "ls -la",
+     "description": "list",
+     "run_in_background": false,
+     "timeout": 5000
+    }
+   },
+   "workspace": "/w"
+  },
+  {
+   "answer": {
+    "command": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 -- pwd"
+   },
+   "hook_input": {
+    "tool_input": {
+     "command": "pwd"
+    }
+   },
+   "workspace": "/w"
+  },
+  {
+   "answer": {
+    "command": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 120 -- pwd"
+   },
+   "hook_input": {
+    "cwd": "",
+    "tool_input": {
+     "command": "pwd"
+    }
+   },
+   "workspace": "/w"
+  },
+  {
+   "answer": {
+    "refused": "the Bash call has no command to sandbox"
+   },
+   "hook_input": {
+    "tool_input": {
+     "command": 5
+    }
+   },
+   "refused": true,
+   "workspace": "/w"
+  },
+  {
+   "answer": {
+    "refused": "the Bash call has no command to sandbox"
+   },
+   "hook_input": {
+    "tool_input": "ls"
+   },
+   "refused": true,
+   "workspace": "/w"
+  },
+  {
+   "answer": {
+    "refused": "the Bash call has no command to sandbox"
+   },
+   "hook_input": {},
+   "refused": true,
+   "workspace": "/w"
+  }
+ ],
+ "hook_rewrite": [
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace '/home/user/my project' --cwd '/home/user/my project' --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 30 --control-path .contextcloud --control-path '/abs/it'\"'\"'s' --zone-hold zone/held.txt --zone-hold dir/ -- ls",
+   "command": "ls",
+   "control_paths": [
+    ".contextcloud",
+    "/abs/it's"
+   ],
+   "cwd": "",
+   "held": [
+    "zone/held.txt",
+    "dir/"
+   ],
+   "profile": {},
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 30,
+   "workspace": "/home/user/my project"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd src --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":5,\"network\":true,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":9}' --backend landlock -- ''",
+   "backend": "landlock",
+   "command": "",
+   "cwd": "src",
+   "profile": {
+    "max_processes": 5,
+    "network": true,
+    "timeout_s": 9
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/etc\",\"/opt/\\u00e9t\\u00e9\",\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 32 --observe-run '/run/pp one' --observe-session s-1 --observe-receipt 43 --observe-image aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --observe-profile bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -- 'echo '\"'\"'it'\"'\"'\"'\"'\"'\"'\"'\"'s'\"'\"''",
+   "command": "echo 'it'\"'\"'s'",
+   "cwd": "",
+   "observe": {
+    "image_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "receipt": 43,
+    "run_dir": "/run/pp one",
+    "session": "s-1"
+   },
+   "profile": {
+    "host_write": false,
+    "ro_mounts": [
+     "/usr",
+     "/etc",
+     "/opt/\u00e9t\u00e9"
+    ]
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 32,
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace '/home/user/my project' --cwd src --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":true,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' -- 'cat a;b && c | d'",
+   "command": "cat a;b && c | d",
+   "cwd": "src",
+   "profile": {
+    "host_write": true,
+    "ro_mounts": [
+     "/"
+    ]
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "workspace": "/home/user/my project"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w --profile '{\"format\":\"prismpath.profile/2\",\"host_write\":false,\"max_processes\":64,\"net\":\"proxy_allow\",\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 34 --observe-socket /tmp/.pp-decider.sock --observe-session s-2 --observe-receipt 4 --observe-image cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc --observe-profile dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd -- 'echo $(id) `id` $HOME'",
+   "command": "echo $(id) `id` $HOME",
+   "cwd": "",
+   "observe": {
+    "image_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "profile_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "receipt": 4,
+    "session": "s-2",
+    "socket": "/tmp/.pp-decider.sock"
+   },
+   "profile": {
+    "net": "proxy_allow"
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 34,
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd src --profile '{\"format\":\"prismpath.profile/2\",\"host_write\":false,\"max_processes\":64,\"net\":\"proxy_model\",\"network\":false,\"ro_mounts\":[\"/data/\\ud83d\\ude00/x\",\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":120}' --backend landlock --control-path .contextcloud --control-path '/abs/it'\"'\"'s' --zone-hold zone/held.txt --zone-hold dir/ -- 'line one\nline two\n'",
+   "backend": "landlock",
+   "command": "line one\nline two\n",
+   "control_paths": [
+    ".contextcloud",
+    "/abs/it's"
+   ],
+   "cwd": "src",
+   "held": [
+    "zone/held.txt",
+    "dir/"
+   ],
+   "profile": {
+    "net": "proxy_model",
+    "ro_mounts": [
+     "/usr",
+     "/data/\ud83d\ude00/x"
+    ],
+    "timeout_s": 120
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace '/home/user/my project' --cwd '/home/user/my project' --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 36 -- 'grep -r \u00e9\u4e2d .'",
+   "command": "grep -r \u00e9\u4e2d .",
+   "cwd": "",
+   "profile": {},
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 36,
+   "workspace": "/home/user/my project"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd src --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":5,\"network\":true,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":9}' -- 'python -c \"print('\"'\"'x'\"'\"')\"'",
+   "command": "python -c \"print('x')\"",
+   "cwd": "src",
+   "profile": {
+    "max_processes": 5,
+    "network": true,
+    "timeout_s": 9
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/etc\",\"/opt/\\u00e9t\\u00e9\",\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 38 --observe-run '/run/pp one' --observe-session s-1 --observe-receipt 49 --observe-image aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --observe-profile bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -- xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "cwd": "",
+   "observe": {
+    "image_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "profile_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "receipt": 49,
+    "run_dir": "/run/pp one",
+    "session": "s-1"
+   },
+   "profile": {
+    "host_write": false,
+    "ro_mounts": [
+     "/usr",
+     "/etc",
+     "/opt/\u00e9t\u00e9"
+    ]
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 38,
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace '/home/user/my project' --cwd src --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":true,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --backend landlock -- 'it'\"'\"'s'",
+   "backend": "landlock",
+   "command": "it's",
+   "cwd": "src",
+   "profile": {
+    "host_write": true,
+    "ro_mounts": [
+     "/"
+    ]
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "workspace": "/home/user/my project"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd /w --profile '{\"format\":\"prismpath.profile/2\",\"host_write\":false,\"max_processes\":64,\"net\":\"proxy_allow\",\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 40 --control-path .contextcloud --control-path '/abs/it'\"'\"'s' --zone-hold zone/held.txt --zone-hold dir/ --observe-socket /tmp/.pp-decider.sock --observe-session s-2 --observe-receipt 10 --observe-image cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc --observe-profile dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd -- 'back\\slash'",
+   "command": "back\\slash",
+   "control_paths": [
+    ".contextcloud",
+    "/abs/it's"
+   ],
+   "cwd": "",
+   "held": [
+    "zone/held.txt",
+    "dir/"
+   ],
+   "observe": {
+    "image_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "profile_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "receipt": 10,
+    "session": "s-2",
+    "socket": "/tmp/.pp-decider.sock"
+   },
+   "profile": {
+    "net": "proxy_allow"
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 40,
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace /w --cwd src --profile '{\"format\":\"prismpath.profile/2\",\"host_write\":false,\"max_processes\":64,\"net\":\"proxy_model\",\"network\":false,\"ro_mounts\":[\"/data/\\ud83d\\ude00/x\",\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":120}' -- 'tab\tsep'",
+   "command": "tab\tsep",
+   "cwd": "src",
+   "profile": {
+    "net": "proxy_model",
+    "ro_mounts": [
+     "/usr",
+     "/data/\ud83d\ude00/x"
+    ],
+    "timeout_s": 120
+   },
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "workspace": "/w"
+  },
+  {
+   "answer": "/usr/bin/python3 -I /opt/pp/sandbox_exec.py --workspace '/home/user/my project' --cwd '/home/user/my project' --profile '{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}' --timeout 42 -- '~/a b/*.txt'",
+   "command": "~/a b/*.txt",
+   "cwd": "",
+   "profile": {},
+   "python": "/usr/bin/python3",
+   "runner": "/opt/pp/sandbox_exec.py",
+   "timeout_s": 42,
+   "workspace": "/home/user/my project"
+  }
+ ],
+ "hook_timeout": [
+  {
+   "answer": 120,
+   "tool_input": {}
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": 0
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": -5
+   }
+  },
+  {
+   "answer": 1,
+   "tool_input": {
+    "timeout": 1
+   }
+  },
+  {
+   "answer": 1,
+   "tool_input": {
+    "timeout": 999
+   }
+  },
+  {
+   "answer": 1,
+   "tool_input": {
+    "timeout": 1000
+   }
+  },
+  {
+   "answer": 2,
+   "tool_input": {
+    "timeout": 1001
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": 120000
+   }
+  },
+  {
+   "answer": 600,
+   "tool_input": {
+    "timeout": 599999
+   }
+  },
+  {
+   "answer": 600,
+   "tool_input": {
+    "timeout": 600000
+   }
+  },
+  {
+   "answer": 600,
+   "tool_input": {
+    "timeout": 600001
+   }
+  },
+  {
+   "answer": 600,
+   "tool_input": {
+    "timeout": 9999999999
+   }
+  },
+  {
+   "answer": 1,
+   "tool_input": {
+    "timeout": 0.5
+   }
+  },
+  {
+   "answer": 1,
+   "tool_input": {
+    "timeout": 1.5
+   }
+  },
+  {
+   "answer": 3,
+   "tool_input": {
+    "timeout": 2500.0
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": -1.0
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": true
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": false
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": "5"
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": []
+   }
+  },
+  {
+   "answer": 120,
+   "tool_input": {
+    "timeout": {}
+   }
+  }
+ ],
+ "landlock_handled": [
+  {
+   "abi": 0,
+   "fs": 8191,
+   "net": 0,
+   "scope": 0
+  },
+  {
+   "abi": 1,
+   "fs": 8191,
+   "net": 0,
+   "scope": 0
+  },
+  {
+   "abi": 2,
+   "fs": 16383,
+   "net": 0,
+   "scope": 0
+  },
+  {
+   "abi": 3,
+   "fs": 32767,
+   "net": 0,
+   "scope": 0
+  },
+  {
+   "abi": 4,
+   "fs": 32767,
+   "net": 3,
+   "scope": 0
+  },
+  {
+   "abi": 5,
+   "fs": 65535,
+   "net": 3,
+   "scope": 0
+  },
+  {
+   "abi": 6,
+   "fs": 65535,
+   "net": 3,
+   "scope": 3
+  },
+  {
+   "abi": 7,
+   "fs": 65535,
+   "net": 3,
+   "scope": 3
+  },
+  {
+   "abi": 8,
+   "fs": 65535,
+   "net": 3,
+   "scope": 3
+  },
+  {
+   "abi": 9,
+   "fs": 131071,
+   "net": 3,
+   "scope": 3
+  },
+  {
+   "abi": 10,
+   "fs": 131071,
+   "net": 3,
+   "scope": 3
+  }
+ ],
+ "landlock_rules": [
+  {
+   "answer": [
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/proc/cpuinfo",
+     4
+    ],
+    [
+     "/proc/loadavg",
+     4
+    ],
+    [
+     "/proc/meminfo",
+     4
+    ],
+    [
+     "/proc/uptime",
+     4
+    ],
+    [
+     "/proc/version",
+     4
+    ],
+    [
+     "/usr",
+     13
+    ],
+    [
+     "{ws}",
+     18446744073709551615
+    ]
+   ],
+   "holes": [],
+   "host_write": false,
+   "name": "no holes",
+   "proc": true,
+   "ro_mounts": [
+    "/usr"
+   ],
+   "scratch": null
+  },
+  {
+   "answer": [
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/etc",
+     13
+    ],
+    [
+     "/proc/cpuinfo",
+     4
+    ],
+    [
+     "/proc/loadavg",
+     4
+    ],
+    [
+     "/proc/meminfo",
+     4
+    ],
+    [
+     "/proc/uptime",
+     4
+    ],
+    [
+     "/proc/version",
+     4
+    ],
+    [
+     "/usr",
+     13
+    ],
+    [
+     "{root}/scratch",
+     18446744073709551615
+    ],
+    [
+     "{ws}",
+     8
+    ],
+    [
+     "{ws}/.claude",
+     13
+    ],
+    [
+     "{ws}/.git",
+     8
+    ],
+    [
+     "{ws}/.git/config",
+     4
+    ],
+    [
+     "{ws}/.git/hooks",
+     13
+    ],
+    [
+     "{ws}/.toolchain",
+     18446744073709551615
+    ],
+    [
+     "{ws}/CLAUDE.md",
+     4
+    ],
+    [
+     "{ws}/src",
+     18446744073709551615
+    ],
+    [
+     "{ws}/zone",
+     18446744073709551615
+    ]
+   ],
+   "holes": [
+    "{ws}/.claude",
+    "{ws}/CLAUDE.md",
+    "{ws}/.git/config",
+    "{ws}/.git/hooks"
+   ],
+   "host_write": false,
+   "name": "control holes",
+   "proc": true,
+   "ro_mounts": [
+    "/usr",
+    "/etc"
+   ],
+   "scratch": "{root}/scratch"
+  },
+  {
+   "answer": [
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/usr",
+     13
+    ],
+    [
+     "{root}/scratch",
+     18446744073709551615
+    ],
+    [
+     "{ws}",
+     8
+    ],
+    [
+     "{ws}/.claude",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.git",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.toolchain",
+     18446744073709551615
+    ],
+    [
+     "{ws}/CLAUDE.md",
+     16391
+    ],
+    [
+     "{ws}/src",
+     18446744073709551615
+    ],
+    [
+     "{ws}/zone",
+     8
+    ],
+    [
+     "{ws}/zone/free.txt",
+     16391
+    ],
+    [
+     "{ws}/zone/held.txt",
+     4
+    ]
+   ],
+   "holes": [
+    "{ws}/zone/held.txt"
+   ],
+   "host_write": false,
+   "name": "zone file hole",
+   "proc": false,
+   "ro_mounts": [
+    "/usr"
+   ],
+   "scratch": "{root}/scratch"
+  },
+  {
+   "answer": [
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/proc/cpuinfo",
+     4
+    ],
+    [
+     "/proc/loadavg",
+     4
+    ],
+    [
+     "/proc/meminfo",
+     4
+    ],
+    [
+     "/proc/uptime",
+     4
+    ],
+    [
+     "/proc/version",
+     4
+    ],
+    [
+     "/usr",
+     13
+    ],
+    [
+     "{ws}",
+     8
+    ],
+    [
+     "{ws}/.claude",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.git",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.toolchain",
+     13
+    ],
+    [
+     "{ws}/CLAUDE.md",
+     16391
+    ],
+    [
+     "{ws}/src",
+     8
+    ],
+    [
+     "{ws}/src/deep",
+     13
+    ],
+    [
+     "{ws}/src/main.py",
+     16391
+    ],
+    [
+     "{ws}/zone",
+     18446744073709551615
+    ]
+   ],
+   "holes": [
+    "{ws}/.mcp.json",
+    "{ws}/.toolchain",
+    "{ws}/src/deep"
+   ],
+   "host_write": false,
+   "name": "missing hole and toolchain",
+   "proc": true,
+   "ro_mounts": [
+    "/usr"
+   ],
+   "scratch": null
+  },
+  {
+   "answer": [
+    [
+     "/",
+     18446744073709551615
+    ],
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/proc/cpuinfo",
+     4
+    ],
+    [
+     "/proc/loadavg",
+     4
+    ],
+    [
+     "/proc/meminfo",
+     4
+    ],
+    [
+     "/proc/uptime",
+     4
+    ],
+    [
+     "/proc/version",
+     4
+    ],
+    [
+     "{root}/scratch",
+     18446744073709551615
+    ],
+    [
+     "{ws}",
+     8
+    ],
+    [
+     "{ws}/.claude",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.git",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.toolchain",
+     18446744073709551615
+    ],
+    [
+     "{ws}/CLAUDE.md",
+     4
+    ],
+    [
+     "{ws}/src",
+     18446744073709551615
+    ],
+    [
+     "{ws}/zone",
+     18446744073709551615
+    ]
+   ],
+   "holes": [
+    "{ws}/CLAUDE.md"
+   ],
+   "host_write": true,
+   "name": "host write",
+   "proc": true,
+   "ro_mounts": [
+    "/"
+   ],
+   "scratch": "{root}/scratch"
+  },
+  {
+   "answer": [
+    [
+     "/",
+     13
+    ],
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/proc/cpuinfo",
+     4
+    ],
+    [
+     "/proc/loadavg",
+     4
+    ],
+    [
+     "/proc/meminfo",
+     4
+    ],
+    [
+     "/proc/uptime",
+     4
+    ],
+    [
+     "/proc/version",
+     4
+    ],
+    [
+     "/usr",
+     13
+    ],
+    [
+     "{ws}",
+     8
+    ],
+    [
+     "{ws}/.claude",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.git",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.toolchain",
+     18446744073709551615
+    ],
+    [
+     "{ws}/CLAUDE.md",
+     16391
+    ],
+    [
+     "{ws}/src",
+     8
+    ],
+    [
+     "{ws}/src/deep",
+     18446744073709551615
+    ],
+    [
+     "{ws}/src/main.py",
+     4
+    ],
+    [
+     "{ws}/zone",
+     18446744073709551615
+    ]
+   ],
+   "holes": [
+    "{ws}/src/main.py"
+   ],
+   "host_write": false,
+   "name": "host read only",
+   "proc": true,
+   "ro_mounts": [
+    "/",
+    "/usr"
+   ],
+   "scratch": null
+  },
+  {
+   "answer": [
+    [
+     "/dev/full",
+     49158
+    ],
+    [
+     "/dev/null",
+     49158
+    ],
+    [
+     "/dev/random",
+     49158
+    ],
+    [
+     "/dev/urandom",
+     49158
+    ],
+    [
+     "/dev/zero",
+     49158
+    ],
+    [
+     "/proc/cpuinfo",
+     4
+    ],
+    [
+     "/proc/loadavg",
+     4
+    ],
+    [
+     "/proc/meminfo",
+     4
+    ],
+    [
+     "/proc/uptime",
+     4
+    ],
+    [
+     "/proc/version",
+     4
+    ],
+    [
+     "/usr",
+     13
+    ],
+    [
+     "{ws}",
+     8
+    ],
+    [
+     "{ws}/.claude",
+     13
+    ],
+    [
+     "{ws}/.git",
+     18446744073709551615
+    ],
+    [
+     "{ws}/.toolchain",
+     18446744073709551615
+    ],
+    [
+     "{ws}/CLAUDE.md",
+     4
+    ],
+    [
+     "{ws}/src",
+     18446744073709551615
+    ],
+    [
+     "{ws}/zone",
+     18446744073709551615
+    ]
+   ],
+   "holes": [
+    "{ws}//.claude/",
+    "{ws}/src/../CLAUDE.md"
+   ],
+   "host_write": false,
+   "name": "unnormalised holes",
+   "proc": true,
+   "ro_mounts": [
+    "/usr"
+   ],
+   "scratch": null
+  }
+ ],
+ "profile_texts": [
+  {
+   "answer": {
+    "format": "prismpath.profile/1",
+    "host_write": false,
+    "max_processes": 64,
+    "network": false,
+    "ro_mounts": [
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 30
+   },
+   "text": "{\"format\": \"prismpath.profile/1\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": false, \"max_processes\": 64, \"timeout_s\": 30}"
+  },
+  {
+   "answer": {
+    "format": "prismpath.profile/2",
+    "host_write": false,
+    "max_processes": 64,
+    "net": "proxy_model",
+    "network": false,
+    "ro_mounts": [
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 30
+   },
+   "text": "{\"format\": \"prismpath.profile/2\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": false, \"max_processes\": 64, \"timeout_s\": 30, \"net\": \"proxy_model\"}"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "{\"format\": \"prismpath.profile/1\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": false, \"max_processes\": 64, \"timeout_s\": 30, \"net\": \"none\"}"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "{\"format\": \"prismpath.profile/1\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": false, \"max_processes\": 64, \"timeout_s\": 30, \"net\": \"proxy_model\"}"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "{\"format\": \"prismpath.profile/9\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": false, \"max_processes\": 64, \"timeout_s\": 30}"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "{\"format\": \"prismpath.profile/2\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": true, \"max_processes\": 64, \"timeout_s\": 30, \"net\": \"proxy_model\"}"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "{\"format\": \"prismpath.profile/2\", \"ro_mounts\": [\"/usr\"], \"rw_path\": \"workspace\", \"host_write\": false, \"network\": false, \"max_processes\": 64, \"timeout_s\": 30, \"net\": \"elsewhere\"}"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "[]"
+  },
+  {
+   "answer": {
+    "refused": true
+   },
+   "text": "not json"
+  }
+ ],
+ "profiles": [
+  {
+   "canonical": "7b22666f726d6174223a22707269736d706174682e70726f66696c652f31222c22686f73745f7772697465223a66616c73652c226d61785f70726f636573736573223a36342c226e6574776f726b223a66616c73652c22726f5f6d6f756e7473223a5b222f757372225d2c2272775f70617468223a22776f726b7370616365222c2274696d656f75745f73223a33307d",
+   "hash": "767dd3c84cbb5ec504548e158571d52e7c217a530b8f43350305e14856010595",
+   "json": "{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}",
+   "profile": {
+    "format": "prismpath.profile/1",
+    "host_write": false,
+    "max_processes": 64,
+    "network": false,
+    "ro_mounts": [
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 30
+   }
+  },
+  {
+   "canonical": "7b22666f726d6174223a22707269736d706174682e70726f66696c652f31222c22686f73745f7772697465223a66616c73652c226d61785f70726f636573736573223a352c226e6574776f726b223a747275652c22726f5f6d6f756e7473223a5b222f757372225d2c2272775f70617468223a22776f726b7370616365222c2274696d656f75745f73223a397d",
+   "hash": "4a2e046b120ac9e19124a258b4f15b851306234aef295a51ee7ba88635162886",
+   "json": "{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":5,\"network\":true,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":9}",
+   "profile": {
+    "format": "prismpath.profile/1",
+    "host_write": false,
+    "max_processes": 5,
+    "network": true,
+    "ro_mounts": [
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 9
+   }
+  },
+  {
+   "canonical": "7b22666f726d6174223a22707269736d706174682e70726f66696c652f31222c22686f73745f7772697465223a66616c73652c226d61785f70726f636573736573223a36342c226e6574776f726b223a66616c73652c22726f5f6d6f756e7473223a5b222f657463222c222f6f70742fc3a974c3a9222c222f757372225d2c2272775f70617468223a22776f726b7370616365222c2274696d656f75745f73223a33307d",
+   "hash": "ea358aa8cfed700be91d8eaf81a5ad0f7ed0e6580ae34e60a6370e1448be9d7f",
+   "json": "{\"format\":\"prismpath.profile/1\",\"host_write\":false,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/etc\",\"/opt/\\u00e9t\\u00e9\",\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}",
+   "profile": {
+    "format": "prismpath.profile/1",
+    "host_write": false,
+    "max_processes": 64,
+    "network": false,
+    "ro_mounts": [
+     "/etc",
+     "/opt/\u00e9t\u00e9",
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 30
+   }
+  },
+  {
+   "canonical": "7b22666f726d6174223a22707269736d706174682e70726f66696c652f31222c22686f73745f7772697465223a747275652c226d61785f70726f636573736573223a36342c226e6574776f726b223a66616c73652c22726f5f6d6f756e7473223a5b222f225d2c2272775f70617468223a22776f726b7370616365222c2274696d656f75745f73223a33307d",
+   "hash": "ef8db54c71c63e43a0f3f0ffd99198c7710f1ceb54a5cbf0475ae2a0d0a2a3ee",
+   "json": "{\"format\":\"prismpath.profile/1\",\"host_write\":true,\"max_processes\":64,\"network\":false,\"ro_mounts\":[\"/\"],\"rw_path\":\"workspace\",\"timeout_s\":30}",
+   "profile": {
+    "format": "prismpath.profile/1",
+    "host_write": true,
+    "max_processes": 64,
+    "network": false,
+    "ro_mounts": [
+     "/"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 30
+   }
+  },
+  {
+   "canonical": "7b22666f726d6174223a22707269736d706174682e70726f66696c652f32222c22686f73745f7772697465223a66616c73652c226d61785f70726f636573736573223a36342c226e6574223a2270726f78795f616c6c6f77222c226e6574776f726b223a66616c73652c22726f5f6d6f756e7473223a5b222f757372225d2c2272775f70617468223a22776f726b7370616365222c2274696d656f75745f73223a33307d",
+   "hash": "2b42f9c82eea9e4ad67a1bc9a66ee652e8510ed76ab013c84e7bb46671798277",
+   "json": "{\"format\":\"prismpath.profile/2\",\"host_write\":false,\"max_processes\":64,\"net\":\"proxy_allow\",\"network\":false,\"ro_mounts\":[\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":30}",
+   "profile": {
+    "format": "prismpath.profile/2",
+    "host_write": false,
+    "max_processes": 64,
+    "net": "proxy_allow",
+    "network": false,
+    "ro_mounts": [
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 30
+   }
+  },
+  {
+   "canonical": "7b22666f726d6174223a22707269736d706174682e70726f66696c652f32222c22686f73745f7772697465223a66616c73652c226d61785f70726f636573736573223a36342c226e6574223a2270726f78795f6d6f64656c222c226e6574776f726b223a66616c73652c22726f5f6d6f756e7473223a5b222f646174612ff09f98802f78222c222f757372225d2c2272775f70617468223a22776f726b7370616365222c2274696d656f75745f73223a3132307d",
+   "hash": "dcaeeefe1ed64690539b329f6e7c484f9d593683e4ce8f427c14761ea26f2c3d",
+   "json": "{\"format\":\"prismpath.profile/2\",\"host_write\":false,\"max_processes\":64,\"net\":\"proxy_model\",\"network\":false,\"ro_mounts\":[\"/data/\\ud83d\\ude00/x\",\"/usr\"],\"rw_path\":\"workspace\",\"timeout_s\":120}",
+   "profile": {
+    "format": "prismpath.profile/2",
+    "host_write": false,
+    "max_processes": 64,
+    "net": "proxy_model",
+    "network": false,
+    "ro_mounts": [
+     "/data/\ud83d\ude00/x",
+     "/usr"
+    ],
+    "rw_path": "workspace",
+    "timeout_s": 120
+   }
+  }
+ ],
+ "seccomp": {
+  "aarch64": "200000000400000015000100b70000c0060000000000008020000000000000001500000175000000060000000100050015000001ba000000060000000100050015000001bb000000060000000100050015000001bc000000060000000100050015000001bd000000060000000100050015000001be000000060000000100050015000001bf000000060000000100050015000001c0000000060000000100050015000001c1000000060000000100050015000001c2000000060000000100050015000001c3000000060000000100050015000001c4000000060000000100050015000001c5000000060000000100050015000001c60000000600000001000500150000010e0100000600000001000500150000010f010000060000000100050015000001a9010000060000000100050015000001aa010000060000000100050015000001ab0100000600000001000500060000000000ff7f",
+  "x86_64": "2000000004000000150001003e0000c00600000000000080200000000000000035000001000000400600000000000080150000011d0000000600000001000500150000011e0000000600000001000500150000011f00000006000000010005001500000129000000060000000100050015000001400000000600000001000500150000014100000006000000010005001500000142000000060000000100050015000001430000000600000001000500150000014400000006000000010005001500000145000000060000000100050015000001460000000600000001000500150000014700000006000000010005001500000165000000060000000100050015000001dc0000000600000001000500150000013601000006000000010005001500000137010000060000000100050015000001a9010000060000000100050015000001aa010000060000000100050015000001ab0100000600000001000500060000000000ff7f"
+ },
+ "tree": [
+  {
+   "kind": "dir",
+   "path": "work"
+  },
+  {
+   "kind": "dir",
+   "path": "work/.claude"
+  },
+  {
+   "kind": "file",
+   "path": "work/.claude/settings.json"
+  },
+  {
+   "kind": "dir",
+   "path": "work/.git"
+  },
+  {
+   "kind": "file",
+   "path": "work/.git/config"
+  },
+  {
+   "kind": "dir",
+   "path": "work/.git/hooks"
+  },
+  {
+   "kind": "file",
+   "path": "work/.git/hooks/pre-commit"
+  },
+  {
+   "kind": "file",
+   "path": "work/CLAUDE.md"
+  },
+  {
+   "kind": "dir",
+   "path": "work/src"
+  },
+  {
+   "kind": "file",
+   "path": "work/src/main.py"
+  },
+  {
+   "kind": "dir",
+   "path": "work/src/deep"
+  },
+  {
+   "kind": "file",
+   "path": "work/src/deep/leaf.txt"
+  },
+  {
+   "kind": "dir",
+   "path": "work/zone"
+  },
+  {
+   "kind": "file",
+   "path": "work/zone/held.txt"
+  },
+  {
+   "kind": "file",
+   "path": "work/zone/free.txt"
+  },
+  {
+   "kind": "symlink",
+   "path": "work/link-in",
+   "target": "src"
+  },
+  {
+   "kind": "symlink",
+   "path": "work/link-out",
+   "target": "{root}/outside"
+  },
+  {
+   "kind": "dir",
+   "path": "work/.toolchain"
+  },
+  {
+   "kind": "dir",
+   "path": "outside"
+  },
+  {
+   "kind": "file",
+   "path": "outside/file.txt"
+  },
+  {
+   "kind": "file",
+   "path": "proxy.sock"
+  },
+  {
+   "kind": "symlink",
+   "path": "ws-link",
+   "target": "work"
+  }
+ ],
+ "wrappers": {
+  "limited": [
+   {
+    "answer": [
+     "/usr/bin/bash",
+     "-c",
+     "ulimit -u 1 && exec \"$@\"",
+     "bash",
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "command": [
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "max_processes": 1
+   },
+   {
+    "answer": [
+     "/usr/bin/bash",
+     "-c",
+     "ulimit -u 64 && exec \"$@\"",
+     "bash",
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "command": [
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "max_processes": 64
+   },
+   {
+    "answer": [
+     "/usr/bin/bash",
+     "-c",
+     "ulimit -u 4096 && exec \"$@\"",
+     "bash",
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "command": [
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "max_processes": 4096
+   }
+  ],
+  "relay": [
+   {
+    "answer": [
+     "/usr/bin/bash",
+     "-c",
+     "/usr/bin/socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/.pp-egress.sock & for i in $(seq 50); do grep -q \":0C38 .* 0A \" /proc/net/tcp && break; sleep 0.1; done; grep -q \":0C38 .* 0A \" /proc/net/tcp || { echo \"the relay on port 3128 did not start\" >&2; exit 125; }; exec \"$@\"",
+     "bash",
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "command": [
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "model_port": 0
+   },
+   {
+    "answer": [
+     "/usr/bin/bash",
+     "-c",
+     "/usr/bin/socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/.pp-egress.sock & /usr/bin/socat TCP-LISTEN:11434,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/.pp-model.sock & for i in $(seq 50); do grep -q \":0C38 .* 0A \" /proc/net/tcp && break; sleep 0.1; done; grep -q \":0C38 .* 0A \" /proc/net/tcp || { echo \"the relay on port 3128 did not start\" >&2; exit 125; }; for i in $(seq 50); do grep -q \":2CAA .* 0A \" /proc/net/tcp && break; sleep 0.1; done; grep -q \":2CAA .* 0A \" /proc/net/tcp || { echo \"the relay on port 11434 did not start\" >&2; exit 125; }; exec \"$@\"",
+     "bash",
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "command": [
+     "/usr/bin/bash",
+     "-c",
+     "echo 'a b'"
+    ],
+    "model_port": 11434
+   }
+  ]
+ }
+}

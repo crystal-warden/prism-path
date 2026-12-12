@@ -73,19 +73,8 @@ fn decide_widening(entry: &Value) -> Value {
 fn decide_commit(entry: &Value) -> Value {
     let name = entry["name"].as_str().unwrap();
     let mut enforcement_point = EnforcementPoint::for_entry(&format!("parity_{name}"), entry);
-    enforcement_point.now.set(entry["now"].as_i64().unwrap());
-    let mut last = None;
-    for step in entry["steps"].as_array().unwrap() {
-        let signed = if step["op"] == "stage" {
-            enforcement_point.pep.stage(&bytes(step, "sealed"), &bytes(step, "body")).unwrap()
-        } else {
-            let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap().to_string()).unwrap();
-            enforcement_point.pep.commit(STREAM, step["seq"].as_i64().unwrap(), &policy, 0).unwrap()
-        };
-        last = Some(enforcement_point.read(&signed));
-    }
-    let record = last.unwrap();
-    json!({"cause": record.cause, "active_seq": enforcement_point.pep.active().map_or(0, |active| active.seq)})
+    let (cause, active_seq) = replay_commit_steps(&mut enforcement_point, entry);
+    json!({"cause": cause, "active_seq": active_seq})
 }
 
 fn table(name: &str) -> Vec<u8> {

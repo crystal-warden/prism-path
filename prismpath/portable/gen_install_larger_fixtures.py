@@ -7,7 +7,7 @@ inline in the C core's `pp_apply_set`, and only Python's was unit tested. This t
 all three replay (spec-policy-distribution.md IS10, IS12, AF8, OP4, CL3). Each row is what a PEP holds of one install
 kind before (`none`, the set `held`, or the set `lost` because no copy of it reads), the set it is then sent (`new`,
 or `empty`), the signer's `widens` and `replaces`, and what the PEP answers: the event of its state record and the
-cause. An action floor and a ceiling have no empty set since the owner's decision of 2026-12-04 (IS1, IS6), so an
+cause. An action floor and a ceiling have no empty set since the design decision of 2026-12-04 (IS1, IS6), so an
 `empty` row is a statement sealed by hand and the PEP answers it `dist:bad-format` whatever it holds.
 
 A row names its sets abstractly so every implementation can build them for its own kind. `T1` to `T3` are three
@@ -88,7 +88,7 @@ ROWS = [
     ("floor_rate_shorter_window", "floor", "held", _floor(rate=(5, 30)), False, "held", REFUSED),
     ("floor_rate_removed", "floor", "held", _floor(rate=None), False, "held", REFUSED),
     ("floor_rate_tighter", "floor", "held", _floor(rate=(3, 60)), False, "held", APPLIED),
-    # OP4, IS12, the owner's ruling: only changes that allow more count as larger, and a looser answer_rate does
+    # OP4, IS12, the design ruling: only changes that allow more count as larger, and a looser answer_rate does
     ("floor_answer_rate_allows_more", "floor", "held", _floor(answer_rate=(9, 60)), False, "held", REFUSED),
     ("floor_answer_rate_shorter_window", "floor", "held", _floor(answer_rate=(5, 30)), False, "held", REFUSED),
     ("floor_answer_rate_removed", "floor", "held", _floor(answer_rate=None), False, "held", REFUSED),

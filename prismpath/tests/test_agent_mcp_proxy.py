@@ -41,7 +41,7 @@ def make_home(path, policy=RULES):
 class Client:
     """The proxy as a child process, with its answers collected by id."""
 
-    def __init__(self, tmp_path, policy=RULES, session="s1", keys=None, home=None, explicit=False):
+    def __init__(self, tmp_path, policy=RULES, session="s1", keys=None, home=None, explicit=False, server=None):
         home = home or make_home(tmp_path / "agenthome", policy)
         self.log = tmp_path / "server"
         self.log.mkdir(exist_ok=True)
@@ -55,7 +55,7 @@ class Client:
             cmd += ["--policy", str(policy)]
         if keys is not None:
             cmd += ["--keys", str(keys)]
-        cmd += ["--", sys.executable, str(FAKE), str(self.log)]
+        cmd += ["--"] + (server or [sys.executable, str(FAKE), str(self.log)])
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=str(self.workspace),
                                      env=env)
         self.lines = queue.Queue()
@@ -390,6 +390,111 @@ def test_unreadable_lines_and_repeated_keys_are_never_forwarded(client):
     assert client.recv()["error"]["code"] == -32600
     client.close()
     assert not (client.log / "received.bin").exists()
+
+
+def test_a_five_mebibyte_line_is_refused_as_a_line_that_does_not_parse_and_the_next_message_is_served(client):
+    assert mcp_proxy.MAX_LINE == 4_194_304
+    client.send_bytes(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"p":"' + b"x" * (5 * 1024 * 1024) + b'"}}\n')
+    answer = client.recv()
+    assert (answer["error"]["code"], answer["id"]) == (-32700, None)
+    client.send_bytes(LIST)
+    assert client.recv()["id"] == "list-1"
+    client.close()
+    assert not (client.log / "received.bin").exists() or b"xxxx" not in (client.log / "received.bin").read_bytes()
+
+
+def test_a_line_of_exactly_four_mebibytes_before_its_newline_is_still_read(client):
+    head, tail = b'{"jsonrpc":"2.0","id":2,"method":"ping","params":{"p":"', b'"}}'
+    client.send_bytes(head + b"y" * (mcp_proxy.MAX_LINE - len(head) - len(tail)) + tail + b"\n")
+    client.send_bytes(head + b"y" * (mcp_proxy.MAX_LINE - len(head) - len(tail) + 1) + tail + b"\n")
+    client.send_bytes(LIST)
+    got = {str(one.get("id")): one for one in (client.recv() for _ in range(3))}    # the proxy's answer and the server's race
+    assert sorted(got) == ["2", "None", "list-1"]
+    assert got["None"]["error"]["code"] == -32700
+
+
+def test_a_line_over_the_cap_from_the_server_is_answered_to_the_client_and_dropped(tmp_path):
+    script = ("import sys\nsys.stdout.buffer.write(b'z' * (5 * 1024 * 1024) + b'\\n' + b'{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}\\n')\n"
+              "sys.stdout.buffer.flush()\nsys.stdin.buffer.read()\n")
+    c = Client(tmp_path, server=[sys.executable, "-c", script])
+    try:
+        assert c.recv(timeout=10)["error"]["code"] == -32700
+        assert c.recv(timeout=10)["id"] == 3
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+
+
+def _nested(depth, inner=b""):
+    return b"[" * depth + inner + b"]" * depth
+
+
+def _unknown_method(ident):
+    return b'{"jsonrpc":"2.0","id":%d,"method":"no/such"}\n' % ident
+
+
+@pytest.mark.parametrize("hostile", [
+    pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":' + _nested(100000) + b"}\n", id="nested-100000"),
+    pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":' + _nested(901) + b"}\n", id="nested-just-past-the-limit"),
+    pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"n":' + b"9" * 5000 + b"}}\n", id="integer-of-5000-digits"),
+])
+def test_a_message_the_decoder_cannot_hold_is_answered_as_a_parse_error_and_the_session_goes_on(client, hostile):
+    client.send_bytes(hostile)
+    answer = client.recv(timeout=10)
+    assert answer["error"]["code"] == -32700 and answer["id"] is None
+    client.send_bytes(_unknown_method(2))        # the thread that reads the client is still alive and still deciding
+    assert client.recv(timeout=10)["error"]["code"] == -32001
+    assert client.proc.poll() is None
+    client.close()
+    assert not (client.log / "received.bin").exists()
+
+
+def test_a_value_may_have_900_containers_around_it_and_a_deeper_one_does_not_parse():
+    for allowed in (b'{"id":1,"params":' + _nested(900) + b"}", b'{"id":1,"params":' + _nested(899, b"0") + b"}",
+                    _nested(901)):
+        assert mcp_proxy.parse_message(allowed)
+    for too_deep in (b'{"id":1,"params":' + _nested(901) + b"}", b'{"id":1,"params":' + _nested(900, b"0") + b"}",
+                     _nested(902)):
+        with pytest.raises(mcp_proxy.TooDeep):
+            mcp_proxy.parse_message(too_deep)
+
+
+def test_a_lone_surrogate_reads_as_the_replacement_character_and_an_answer_that_echoes_it_is_sent(client):
+    client.send_bytes(b'{"jsonrpc":"2.0","id":"a\\ud800b","method":"no/such"}\n')
+    answer = client.recv(timeout=10)
+    assert answer["id"] == "a\ufffdb" and answer["error"]["code"] == -32001
+    client.send_bytes(b'{"jsonrpc":"2.0","id":3,"method":"no/such","\\udc00":1,"\\udc01":2}\n')
+    assert client.recv(timeout=10)["error"]["code"] == -32600        # two keys that read alike are a repeated key
+    client.send_bytes(_unknown_method(4))
+    assert client.recv(timeout=10)["id"] == 4 and client.proc.poll() is None
+
+
+def test_what_the_server_says_is_relayed_as_the_same_bytes_whatever_it_holds(tmp_path):
+    hostile = [b'{"jsonrpc":"2.0","id":7,"result":' + _nested(5000) + b"}",
+               b'{"jsonrpc":"2.0","id":8,"result":{"n":' + b"9" * 5000 + b"}}",
+               b'{"jsonrpc":"2.0","id":9,"result":"\\ud800"}', b"not json at all"]
+    script = ("import sys\nfor line in %r:\n    sys.stdout.buffer.write(line + b'\\n')\nsys.stdout.buffer.flush()\n"
+              "sys.stdin.buffer.read()\n" % (hostile,))
+    c = Client(tmp_path, server=[sys.executable, "-c", script])
+    try:
+        got = [c.lines.get(timeout=10) for _ in hostile]
+        assert got == [line + b"\n" for line in hostile]
+        c.send_bytes(_unknown_method(1))                        # and the client side still works after them
+        assert c.recv(timeout=10)["error"]["code"] == -32001
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+
+
+def test_a_batch_with_a_message_near_the_depth_limit_is_split_and_answered(client):
+    deep = b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":' + _nested(898) + b"}"
+    client.send_bytes(b"[" + deep + b"," + _unknown_method(2).strip() + b"]\n")
+    answers = client.recv(timeout=10)
+    assert [one["id"] for one in answers] == [2]
+    client.close()
+    assert len(client.calls()) == 0 and (client.log / "received.bin").exists()
 
 
 def test_a_tools_call_notification_is_decided_and_forwarded_only_when_allowed(client):

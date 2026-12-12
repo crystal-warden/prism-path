@@ -33,7 +33,7 @@ import sys
 from typing import Callable, List, Optional, Sequence
 
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _REPO not in sys.path:
+if __name__ == "__main__" and _REPO not in sys.path:   # run by path from a clone; imported by the package, nothing edits sys.path
     sys.path.insert(0, _REPO)
 
 from prismpath.distribution import devbuild               # noqa: E402

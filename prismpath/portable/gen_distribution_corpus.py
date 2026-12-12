@@ -20,7 +20,7 @@ whose `widens` and `replaces` are read, `table` its body and `active_table` the 
 byte for byte (W2), `active_policy` the PEP's active policy hash or null, `statement` the body of the
 `trust.widening` envelope staged for the same release or null, and `expect` the cause, null when it may stage.
 
-`commits` holds the commit cases of C2 and E10 for the PEP machine: `{case, name, runs_on, kind, now, anchor, steps,
+`commits` holds the commit cases of C2, E10 and B8 for the PEP machine: `{case, name, runs_on, kind, now, anchor, steps,
 expect}`. A PEP of `kind` provisioned with `anchor`, the hex of an anchor that trusts A on the corpus stream, names the
 controller key C and has an install part of the two install keys N1 and N2 at threshold 2, runs each step,
 `{op: "stage", sealed, body}` or `{op: "commit", seq, policy_sha256}`, at `now`, and `expect` is `{cause, active_seq}`,
@@ -49,6 +49,7 @@ REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO))
 
 from prismpath import canon, kinds_builtin  # noqa: E402
+from prismpath.portable import delay_corpus  # noqa: E402
 from prismpath.portable.reconcile_corpus import build_reconcile_deadline, replay_reconcile_deadline  # noqa: E402
 from prismpath.distribution import envelope as env  # noqa: E402
 from prismpath.distribution import frames as framing  # noqa: E402
@@ -293,23 +294,18 @@ def ceiling_step(kind: str, steps: List[dict]) -> dict:
 
 def replay_commits(entry: dict) -> dict:
     """The Python PEP machine on one commit case: a PEP of `entry["kind"]` provisioned with `entry["anchor"]` runs
-    each step, `stage` or `commit`, at `now`. The result is the cause of the last state record and the seq of the
-    release active after it, 0 for none."""
+    each step, `stage`, `commit` or `tick`, at `now`. The result is the cause of the last state record and the seq of
+    the release active after it, 0 for none."""
     import tempfile
     from prismpath.distribution.pep import Pep
     from prismpath.distribution import state_record
     key = _instance_key()
+    clocks = delay_corpus.Clocks(entry["now"])
     with tempfile.TemporaryDirectory() as state_dir:
         adapter = _commit_adapter(entry["kind"], state_dir, key)
-        pep = Pep(state_dir, adapter, key, lambda: entry["now"])
+        pep = Pep(state_dir, adapter, key, lambda: clocks.now, monotonic=lambda: clocks.monotonic)
         pep.confirm(pep.provision(bytes.fromhex(entry["anchor"])))
-        record = None
-        for step in entry["steps"]:
-            if step["op"] == "stage":
-                record = pep.stage(bytes.fromhex(step["sealed"]), bytes.fromhex(step["body"]))
-            else:
-                record = pep.commit(STREAM, step["seq"], step["policy_sha256"])
-        cause = state_record.read(record, key.public_raw).cause
+        cause = state_record.read(delay_corpus.play_all(pep, entry["steps"], clocks), key.public_raw).cause
         return {"cause": cause, "active_seq": pep.active.seq if pep.active is not None else 0}
 
 
@@ -367,8 +363,8 @@ def build_commits(spec: Dict[int, dict]) -> List[dict]:
             return canon.canon2_bytes({"basis": "prismpath.table-compare/1", canon.ENCODING_KEY: canon.CANON2,
                                        "format": "prismpath.dist-change/1", "from": source})
 
-        def table(body, seq, *, replaces, widens=False):
-            common = {"targets": [kind], "seq": seq, "replaces": replaces, "widens": widens}
+        def table(body, seq, *, replaces, widens=False, **more):
+            common = {"targets": [kind], "seq": seq, "replaces": replaces, "widens": widens, **more}
             return [{"op": "stage", "sealed": env.seal(canon2.dumps(envelope_doc(body, **common)), [test_key("A")]).hex(),
                      "body": body.hex()},
                     {"op": "commit", "seq": seq, "policy_sha256": canon.sha256_hex(body)}]
@@ -394,6 +390,10 @@ def build_commits(spec: Dict[int, dict]) -> List[dict]:
             installed + [statement_step("trust.widening", widening_from, second, 2, replaces=held),
                          statement_step("trust.change", change(held), second, 2, replaces=held)],
             "dist:bad-format", 1)
+        if kind == "host":
+            delay_corpus.delay_entries(add, installed=installed, now=NOW, policy=canon.sha256_hex(second),
+                                       statement=lambda: statement_step("trust.change", change(held), second, 2, replaces=held),
+                                       tables=lambda **more: table(second, 2, replaces=held, **more)[:1])
     return out
 
 
@@ -861,7 +861,7 @@ def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
                "not_before": NOT_BEFORE, "policy_sha256": canon.sha256_hex(body),
                "release": env.release_id([("policy.core", canon.sha256_hex(body))]), "replaces": "", "seq": 1,
                "stream": STREAM, "targets": [kind], "widens": False}
-        case = {"case": 323, "name": f"323_{name}", "runs_on": spec[323]["runs_on"], "trust": trust_store().document(),
+        case = {"case": 323, "name": f"323_{name}", "runs_on": [one for one in spec[323]["runs_on"] if kind == "gateway" or one != "R"], "trust": trust_store().document(),
                 "pep": pep_document(verifier.PepView(kind, STREAM)), "now": NOW,
                 "sealed": env.seal(canon2.dumps(doc), [test_key("A")]).hex(), "body": body.hex()}
         case["expect"] = replay(case)
@@ -1132,6 +1132,7 @@ def build_floor_voice(spec: Dict[int, dict]) -> List[dict]:
 
 
 def build() -> dict:
+    from prismpath.portable.gen_threshold_corpus import build_threshold      # it reads this module's own helpers
     spec = spec_cases()
     cases = build_cases("host", spec) + build_cases("mesh", spec)
     release_ids = []
@@ -1142,13 +1143,12 @@ def build() -> dict:
         release_ids.append({"case": 115, "name": f"115_{name}", "runs_on": spec[115]["runs_on"],
                             "artifacts": [list(pair) for pair in artifacts], "release": env.release_id(artifacts)})
     assert release_ids[0]["release"] != release_ids[1]["release"]
-
     return {"format": "prismpath.dist-corpus/1", "spec": "docs/design/spec-policy-distribution.md",
             "note": "Each case is bytes in and the Python verifier's result out. Every implementation named in "
                     "runs_on replays it and must report exactly the expected cause, unchanged flag, time floor "
                     "and envelope id. Keys come from fixed seeds (gen_distribution_corpus.test_key).",
-            "cases": cases + build_kind_domain(spec), "release_ids": release_ids, "frames": build_frames(spec, cases),
-            "widening": build_widening(spec), "commits": build_commits(spec),
+            "cases": cases + build_kind_domain(spec) + build_threshold(spec), "release_ids": release_ids,
+            "frames": build_frames(spec, cases), "widening": build_widening(spec), "commits": build_commits(spec),
             "floor_voice": build_floor_voice(spec), "reconcile_deadline": build_reconcile_deadline(spec)}
 
 

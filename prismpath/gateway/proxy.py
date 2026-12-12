@@ -347,7 +347,7 @@ class Broker:
         return None
 
     def record(self, decision) -> Dict[str, Any]:
-        from prismpath.ledgers.run_store import broker_record
+        from prismpath.ledgers.run_extras_shapes import broker_record
         self.values, self.refused = {}, "policy"
         if getattr(decision, "kind", None) == "allow":
             self.refused = self._attach()
@@ -435,6 +435,11 @@ class _Handler(BaseHTTPRequestHandler):
         (`GET /path`); neither is a whole request, so neither is read."""
         if not self.raw_requestline.endswith(b"\n"):
             self.send_error(400, "the request line was not finished")
+            return False
+        if len(str(self.raw_requestline, "iso-8859-1").split()) == 2:
+            # a simple request has no headers, but the stdlib parser reads them all the same and would wait for a blank
+            # line that never comes, then close with no answer and no receipt
+            self.send_error(400, "a simple request is not read")
             return False
         if not super().parse_request():
             return False

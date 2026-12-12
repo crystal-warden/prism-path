@@ -36,8 +36,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from prismpath import canon
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.agent import hook_errors, outcome_text
+from prismpath.agent.manifest_home import RESET_NOTICE  # noqa: F401 - `status` reads it, and tests import it here
 from prismpath.agent.verify_findings import verify_findings
 from prismpath.agent.outcome_text import outcome_line  # noqa: F401 - `status` prints it, older callers import it here
 from prismpath.onion import home as onion_home
@@ -135,9 +137,7 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
             agreed = False
         if agreed:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(after_text, encoding="utf-8")
-            os.replace(tmp, path)
+            canon.durable_write_bytes(path, after_text.encode("utf-8"))
             settings_state = "written"
         else:
             settings_state = "not written"
@@ -316,38 +316,10 @@ def record_manifest(home: Path, source: Path, witness=None):
         raise
 
 
-RESET_NOTICE = "manifest.reset.json"   # what `init --reset-floor` discarded, shown by `agent status` until removed
-
-
-def _reset_notice(home: Path, problem: str) -> None:
-    """Keep a notice of a floor reset in the home, for `agent status` to show: when, and what was discarded."""
-    import shutil
-    from prismpath.agent import manifest_home
-    floor_path = home / manifest_home.FLOOR_FILE
-    saved = ""
-    if floor_path.exists():
-        saved = f"{manifest_home.FLOOR_FILE}.discarded.{int(time.time())}"
-        shutil.copy2(floor_path, home / saved)
-    notice = {"reset_at": int(time.time()), "problem": problem, "discarded_floor_kept_as": saved,
-              "said": "the manifest floor did not verify and was discarded by `prismpath agent init --policy FILE "
-                      "--reset-floor`; the home no longer knows which manifests it recorded before"}
-    tmp = home / (RESET_NOTICE + ".tmp")
-    tmp.write_text(json.dumps(notice, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, home / RESET_NOTICE)
-
-
 def _holds_manifest(home: Path) -> bool:
     """Whether the home recorded a policy manifest and has not left it on purpose (`manifest_home.held_manifest`)."""
     from prismpath.agent import manifest_home
     return manifest_home.held_manifest(home)
-
-
-def _stream_seq(terms) -> Tuple[str, int]:
-    """(stream, seq) of the manifest copy `terms` came from."""
-    from prismpath.kernel import policy_manifest
-    manifest = policy_manifest.parse(Path(terms.path).read_text(encoding="utf-8"), terms.path)
-    return manifest.stream, manifest.seq
 
 
 def _where(where, doc) -> str:
@@ -379,7 +351,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     overlap = home_workspace_problem(home, Path(project)) or hook_code_workspace_problem(Path(project))
     if overlap:
         raise AgentError(f"{overlap}; nothing was changed")
-    from prismpath.agent import manifest_home
+    from prismpath.agent import home_witness, manifest_home
     from prismpath.agent.policy import DEFAULT_STARTER, STARTERS, Policy, older_starter_of, starter_of, starter_path
     accepted_list = list(accept_loosening or ())
     unknown_accepted = [key for key in accepted_list if key not in manifest_home.LOOSENING_KEYS]
@@ -422,6 +394,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         recorded: Optional[bytes] = load_checked(home)[0].image
         recorded_terms = manifest_home.terms(home, recorded)
     except Exception as exc:  # noqa: BLE001 - absent or not verifying: record it again
+        home_witness.refuse_if_behind(exc)
         if policy is None and (_holds_manifest(home) or witness is not None):
             # a home that recorded a manifest is never moved to the default starter because its manifest stopped
             # verifying (its release ended, a file changed): that would replace the owner's terms by a timer
@@ -492,26 +465,21 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
         # place, then a copy no longer named is removed: a crash at any information point leaves an attestation and a manifest
         # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
-        if reset_floor:
-            _reset_notice(home, floor_problem)
+        stream, seq, floor_accepted = manifest_home.floor_inputs(terms, staging, loosened, witness, named)
+        home_witness.report_planned_floor(home, generation, need_floor, named, stream, seq, witness, floor_accepted,
+                                          reset_floor)       # a witness that says no stops init here, before any write
+        manifest_home.write_reset_notice(home, floor_problem if reset_floor else None)
         if policy_state != "kept" or older or attested_now != (named, generation):
             for name, data in ((POLICY_FILE, image),
                                (ATTESTATION_FILE, _attestation(home, image, label, manifest_sha256=named,
                                                                generation=generation))):
-                tmp = home / (name + ".tmp")
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                os.replace(tmp, home / name)
+                canon.durable_write_bytes(home / name, data, mode=0o600)
         # then the signed floor names what is in force: a crash before it leaves a floor that names something else
         if staging is not None:
             manifest_home.install(home, staging)
         elif terms is None:
             manifest_home.forget(home)            # the policy recorded now is no manifest's
         if need_floor:
-            stream, seq = _stream_seq(terms) if staging is not None else (None, None)
-            floor_accepted = (tuple(loosened) if loosened else
-                              (witness.accepted_loosening if witness is not None and witness.current == named else ()))
             manifest_home.write_floor(home, named, generation, stream, seq, witness, accepted_loosening=floor_accepted)
     finally:
         if staging is not None and staging.exists():
@@ -584,7 +552,7 @@ def hook_main() -> int:
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
            ask_witness: Optional[str] = None) -> int:
-    from prismpath.ledgers import run_store, witness_service
+    from prismpath.ledgers import run_observer, run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
     stream = onion_home.is_distributed(home)
@@ -610,9 +578,10 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                 # over, so a changed seal file is refused rather than repaired
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
+                row["observer"] = observer = run_observer.of_run(run)   # kept first: `run.verify` refuses these lines with no cause
                 result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 counts = run.outcome_counts()
-                checks = not verify_findings(result, counts)
+                checks = not verify_findings(result, counts, observer=observer)
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
@@ -635,6 +604,12 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
         report["floor_receipts"] = floor
         report["verified"] = report["verified"] and not floor["problems"]
         refused = refused or bool(floor["problems"])
+    from prismpath.agent import home_witness
+    home_standing = None if stream else home_witness.for_verify(home, ask_witness, pin)   # the home's own generation
+    if home_standing is not None:
+        report["home_witness"] = home_standing
+        report["verified"] = report["verified"] and home_standing["ok"]
+        refused = refused or not home_standing["ok"]
     if tamper_demo:
         report["tamper_demo"] = _tamper_demo(home, [r for r in results if r["verified"] and r.get("receipts")])
     tamper_failed = tamper_demo and report["tamper_demo"].get("refused") is not True
@@ -646,7 +621,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
             print(f"no runs in {home / RUNS_DIR}", file=out)
         for row in results:
             if row.get("error"):
-                print(f"{row['session']}: REFUSED ({row['error']})", file=out)
+                print(f"{row['session']}: REFUSED ({row['error']}){outcome_text.observer_clause(row)}", file=out)
             elif row.get("note"):
                 print(f"{row['session']}: {row['note']}", file=out)
             else:
@@ -659,6 +634,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
                       + outcome_text.verify_clause(row)
+                      + outcome_text.observer_clause(row)
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
                          f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")
@@ -667,6 +643,8 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                          if row.get("bound", {}).get("uncovered") else "")
                       + ("; the marks kept beside the receipts are not covered by the signed root (sealed before the "
                          "journal was bound)" if row.get("marks") == "not covered" else ""), file=out)
+        if home_standing is not None:
+            print(home_witness.verify_line(home_standing), file=out)
         demo = report.get("tamper_demo")
         if demo is not None:
             if demo.get("refused") is True:
@@ -857,10 +835,13 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
             manifest = manifest_home.recorded_path(home)
 
             def record_zones():
-                zones.sign(home, doc)
-                if manifest is not None:
-                    # a home recorded from a manifest: the names are also its zone file, and the copy is signed again
-                    manifest_home.write_zones(home, image, doc["protected"])
+                if manifest is None:
+                    zones.sign(home, doc)
+                else:
+                    # a home recorded from a manifest: the names are also its zone file, and the copy is signed again.
+                    # Its new generation goes to the witness the home names before the zone file is signed.
+                    manifest_home.write_zones(home, image, doc["protected"],
+                                              before_write=lambda: zones.sign(home, doc))
             zones.rebuild_index_after_signing(home, doc, record_zones)
             result = {"recorded": True, "project": doc["project"], "index": doc["index"],
                       "protected": doc["protected"], "policy_sha256": doc["policy_sha256"],

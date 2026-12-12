@@ -507,11 +507,13 @@ cosignature naming another run, is a finding, and a finding is `invalid`. With n
 current statement the run is `unwitnessed`, and a reader that pins a witness, or a home that names one, refuses an
 unwitnessed run, including one whose cosignature file is missing, with the cause the seal recorded when there is one.
 `unwitnessed` passes only where no witness is pinned. The readers that apply these rules are `prismpath agent verify`,
-`prismpath gateway verify`, `prismpath agent doctor` and the Gemara export (`dist export --format gemara`). The doctor
+`prismpath gateway verify`, `prismpath agent doctor`, the Gemara export (`dist export --format gemara`), `prismpath
+evidence verify` with `--pin-witness`, the Mission Control auditing view with a pinned witness key file, and the
+in-toto export given a `witness_pin`. All of them read the run through `witness_reader`, so a run the pinned witness
+rejects is refused with the same cause in each, and a reader that pins no witness is not asked anything. The doctor
 judges a sealed run as `agent verify` does with the witness the home pins and reports how many runs it counted as
 witnessed. It seals an open run only on a throwaway copy and never asks the witness about that copy, so an open run's
-witness is read at its next real seal. `prismpath evidence verify`, the Mission Control auditing view and the in-toto
-export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
+witness is read at its next real seal. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
 with `{"format": "prismpath-witness-head/1", "cosignature"}`, the last cosignature it gave for that head or null, and a
 reader that asks (`verify --ask-witness`) checks it under the pinned key and refuses a record shorter than its root or
 whose first that many receipts do not have its root. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request
@@ -654,7 +656,7 @@ git command there reads it. That is a stated limit (Landlock refuses one at the 
 no new entries). A control path that is a symbolic link is held at its target when the
 target lies below the workspace, under both backends, and one whose target lies outside is left to the sandbox's own
 view of that place, as an outside zone index is. The link itself is not held, so a command can replace it with a real
-directory. A `.git`, `.venv` or `venv` that is a link is not followed. The per call runner lists the control names
+directory. A `.git`, `.venv` or `venv` that is a link is not followed. A hard link to a control file is found by walking the control trees, which examines at most 20,000 entries over all of them and never enters a control name that is a link out of the workspace, and a walk that passes the limit reads every hard linked file as a control file. The per call runner lists the control names
 (those `walk_names` finds in its first 20,000 entries, and `.git` at the root) before and after each command, and when
 one appeared or changed kind, a link replaced by a directory among them, it writes a line on standard error that the
 observation bound to the receipt records as `appeared`. Under bubblewrap that is detection and not prevention. The new
@@ -772,7 +774,19 @@ Normatively, as follows.
   that is absent has no value here. The grammar applies no default, a default belongs to the target that reads the
   key. The grammar reads every value key, and the sealing tool refuses each one no target carries yet (below). An agent
   home that records a manifest (below) holds `policy.max_processes` and `policy.local_model` as the process limit and
-  the local model route of `prismpath agent run`, and refuses the other values.
+  the local model route of `prismpath agent run`, and refuses the other values. The per call sandbox holds the
+  process limit as the most tasks the command may have at once, its own first process included, in the first of three
+  ways that works. Where the user owns a cgroup v2 subtree (under systemd, below `user@UID.service`, which the user's
+  manager delegates to the user) with the pids controller, the command runs in a new cgroup there with `pids.max` set to
+  the limit, and the cap is exact whatever else the user starts or ends. Where that subtree cannot be written but the
+  user's systemd manager can be reached, the command is started by `systemd-run --user --scope -p TasksMax=N`, which is
+  the same cap through the manager. Where neither is there, the limit is the kernel's per user `RLIMIT_NPROC`, set to
+  the user's process count at the start of the command plus `policy.max_processes`, a soft cap, since when other
+  processes of the same user end during the command it can start that many more. Bubblewrap's own two tasks are not
+  counted against the limit. The sandbox never writes a cgroup the user does not own, never turns a controller on in
+  another cgroup and never changes a unit. The observation of a command names the method that held the limit
+  (`limit_method`, one of `cgroup`, `systemd-scope` or `rlimit`), and the Python and Rust runners choose and name it the
+  same way.
 - **Context Cloud.** `policy.cc_protected` (list of names as `agent.zones` holds them: 1 to 512 characters of `[A-Za-z0-9_.:@-]`, no `/`, at most 10,000), `policy.cc_index` with `policy.cc_index_sha256`,
   `policy.cc_freshness_s` (1 and up, the oldest index a reading may use), `policy.cc_required_certainty` (`certain`
   or `likely`) and `policy.cc_engine_agreement` (1 to 64, the engines that must agree, Context Cloud's own answer counting as one). The grammar reads them. What
@@ -888,7 +902,7 @@ Normatively, as follows.
     reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
     reflection allowlist holds and no production file names an outside name that reaches the file system by a path),
     else it is unchecked. Under a held `test_roots`, Context Cloud's walks drop every test file, which changes only the
-    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06): a review of the held
+    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the design decision of 2026-12-06): a review of the held
     test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
     rests on what it cannot show (that the index is the program, that a module has one name, that its allowlist reads
     no file, and how the program is started), so an edit confined to the test roots reads as any other edit does.
@@ -1013,6 +1027,15 @@ Normatively, as follows.
   engines are weaker. For `tests_pass`, `not_run` sits below both `true` and `false` because an unrun suite rules
   nothing out, while `false` keeps its restrictive position below every other value. Every other evidence field keeps
   its restrictive value below every other value of its domain.
+- **Parse edit kind.** The `parse` information point supplies `edit_kind` and `behaviour_preserving`. The hook asks it once
+  for each call that gives it text, which is a Write, Edit or MultiEdit read into `write_file` whose file is on the disk and
+  ends in `.py`. The point reads the file's text before and after the edit and says whether the edit changes only a
+  comment, a docstring or an annotation and leaves behaviour as it was, or is code. Every other call, a file that is not
+  Python, a text that does not parse, a text over the size the point reads, an edit that cannot be applied to the
+  file and any failure read both fields at their restrictive values, `code` and `false`, which is also what a field reads
+  when nothing supplied it. A policy that declares either field is given both. The Python and Rust hooks ask the
+  point the same way and the hook corpus holds them equal. A text CPython refuses reads the restrictive values in both hooks. A few texts CPython reads and the Rust parser cannot read the
+  same way, so Rust reads the restrictive values where Python may read more (DIVERGENCES.md).
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
   could only repeat them or contradict them. The floor and ceiling per field it was meant to carry bound what a later
@@ -1142,9 +1165,36 @@ one: `prismpath agent init --policy FILE --reset-floor`, which refuses unless th
 discarded floor beside a notice `agent status` shows until it is removed, and records the policy with a new floor.
 What the home cannot tell from inside: a whole set of files it signed earlier (floor, attestation, copy and policy file
 of one earlier time) put back together, and a home emptied of its floor, attestation and copy and initialised again.
-Neither needs the authority key, only write access to the home and its own older files. Closing them needs a witness
-held outside the home, for example the last generation reported to the distribution controller and checked against
-it, which this version does not build. A plain `agent init` in a
+Neither needs the authority key, only write access to the home and its own older files. A home that names a witness
+closes both within the limits below. It names the witness it already names for its runs (`witness.pub`, the raw key it
+pins, and `witness.url`), and the witness pins the home's authority public key on its own side
+(`prismpath witness init --home-authority`), for this statement kind and no other, so an authority key never signs a
+root and an instance key never signs a home. A home reports each generation it writes as a `prismpath-home-generation/1`
+statement signed by its authority key. It carries the home id (the authority key's id), the generation, the SHA-256 of
+the signed floor file (of nothing for a home with no floor), the signer's `time_us`, and for a reset a `reset_from`
+generation with a reason. The witness keeps one head per home and applies one rule. A generation never goes down, and
+the same generation always means the same floor. A request that breaks the rule is refused and leaves the head as it
+was. The witness answers with its own `prismpath-home-witness/1` cosignature, which the home checks under the witness
+key it pins and keeps in `witness.home.json`. `agent init` and `agent zones set` in a home that recorded a manifest
+report the generation and floor they are about to write before they write anything, and they hold the home as it
+stands against the witness's head first. They fail closed and change nothing when the witness does not answer, answers
+under another key, or finds the home older than its generation (cause 176 `agent:home-generation-older`) or emptied,
+which is a home with no floor under a witness that holds a later generation (cause 177 `agent:home-emptied`). `agent
+doctor` and `agent verify` ask the witness live and refuse the same two. The hook asks no one. It compares the home's
+generation and floor with the last answer the home kept, from init, zones set, doctor or verify, and refuses every
+call with the same cause when the home is behind it, so the hook has no network dependency and an unreachable witness
+never stops an agent. That is the limit. A home put back to an older generation is found at the next init, zones set,
+doctor or verify, and by the hook only while the answer the home kept is newer than the files put back. A set put back
+together with the kept answer passes the hook until one of those four runs. The files that name the witness are files
+of the home, so write access to the home can also remove the check, and only a witness url and key the owner keeps
+outside the home (`agent verify --witness-pub KEY --ask-witness URL`) stands then. A home that names no witness behaves
+as it did. A legitimate move backward is a reset, the owner's statement signed by the authority key with an explicit
+`reset_from` generation and a reason. `agent init --reset-floor` signs one for the floor it discards, and `agent
+witness-reset --reason TEXT` signs one for a restored backup or a home moved to another place. The witness accepts a
+reset only from the generation it holds now, so an old reset cannot be played again, and keeps each with its reason. A
+plain lower generation with no reset is refused. Whoever holds the authority key can sign a reset, so the witness shows
+a rollback by someone who only writes the home's files and shows the key holder's own reset as a reset, with its
+reason, never as nothing. A plain `agent init` in a
 home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
 missing) changes nothing and says to run `agent init --policy` again; recording a policy over such a manifest puts
 `unverified` at the head of its loosened list alongside what it loosens against the copy's terms as they read, so it
@@ -1161,6 +1211,13 @@ does not name is said aloud and marks every receipt of the run, so no unsigned w
 said on stderr and marks every receipt the run's hook writes (`uncovered`, the sorted flags, beside the reading on the journal line
 and under the signed root through the journal hash in `run.json`). `agent verify` and `agent status` report the marked receipts of each run. A line without
 the mark is byte for byte what it was before the mark existed.
+
+**Who decided a run's receipts.** Each receipt names its own `decider`, `python` for the Python hook and `rust` for the Rust
+hook, so a session that both hooks wrote to holds receipts of both. The seal records the deciders it saw in `run.json`: `decider`
+(one name) when one decider wrote every receipt, which is the member every earlier seal carries and still verifies as before, or
+`deciders` (a sorted list of two or more known names) when both did, never both members. Verify holds each receipt to the name
+or names `run.json` records and refuses a run whose list names a decider no receipt names. A run of several deciders is
+sealed only when each is a known one.
 
 **The journal line.** Each line of a run's `journal.jsonl` carries `"format": "prismpath.journal-line/1"` beside its
 index, its reading and its receipt, and the extras it may hold. A line with no format member was written before journal

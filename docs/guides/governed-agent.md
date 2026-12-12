@@ -85,7 +85,7 @@ The demo copies a session, flips one byte of its receipts, and verifies the copy
 
 ### Sandbox observations
 
-When a shell command that ran in the sandbox shows on its standard error that an access was stopped, such as a permission error or a network that is unreachable, the runner adds an observation to the session. It is bound to the receipt of the allowed call and carries the hash of the policy and of the sandbox profile. `verify` checks each one against its receipt and counts it. An observation is what the command said, read from its exit status and its error text, so it can miss a refusal the command hid and it cannot tell a path the sandbox hid from a path that does not exist. It is kept in its own file in the run, outside the signed root. The seal signs the file's line count and its last line's hash, so `verify` refuses a file that lost or changed a line the seal saw.
+When a shell command that ran in the sandbox shows on its standard error that an access was stopped, such as a permission error or a network that is unreachable, the runner adds an observation to the session. It is bound to the receipt of the allowed call and carries the hash of the policy and of the sandbox profile. `verify` checks each one against its receipt and counts it. An observation is what the command said, read from its exit status and its error text, so it can miss a refusal the command hid and it cannot tell a path the sandbox hid from a path that does not exist. The observation also says how the sandbox held the process limit (`limit_method`). It is `cgroup` or `systemd-scope` where the host lets the sandbox count the command's own tasks, which makes `policy.max_processes` exact, and `rlimit` where it does not, which counts every process of your user from the start of the command and so is a soft cap. It is kept in its own file in the run, outside the signed root. The seal signs the file's line count and its last line's hash, so `verify` refuses a file that lost or changed a line the seal saw.
 
 An observation never changes what is allowed. It does not edit the policy or the profile, it is not a rule hit in `prismpath agent rules`, and nothing that decides reads it. The same holds for the outcomes described next. Only a policy you sign widens what runs.
 
@@ -99,6 +99,8 @@ A receipt says what the hook answered. It does not say whether an allowed call r
 The `tool_use_id` is the id Claude Code gives the call. The hook now keeps it on the receipt's line in the run's journal, an optional key like the sandbox profile hash, so the later event can be tied to the receipt of the same call. The receipt itself and the signed root are unchanged. Each event adds one line to `outcomes.jsonl` in the run. The line says `ran` or `failed`, the tool's name, the index and hash of the receipt, and for a failure its class (`exit-nonzero`, `interrupt` or `error`). It never holds what the tool returned or the error text. Each line carries the hash of the one before it, and `verify` checks the chain and that every line is about the receipt it names, with the same `tool_use_id`, and that no receipt has two outcomes from one source.
 
 Under `prismpath agent run`, the runner of the per call sandbox already reports every shell command it finishes. That counts as an outcome too, with or without a stopped access to observe, and it does not depend on the two hook entries.
+
+The runner is a process apart from the hook, so what it reports is a second record of the shell commands. Its report carries the tool use id it was given, the digest of the command it ran and its place among the run's runner reports, and the hook keeps the same id and the digest of the same command on the receipt's line. `prismpath agent verify` holds the two together. Every command the runner reports must have a receipt in the run that allowed it, or that asked you and you approved, with the same id and digest, and the reports must count up without a gap. A run where the runner reported a command no receipt allowed is refused with cause 179 `agent:unreceipted-run`, and the line names the receipt. A run with no runner report, such as one in which the hook did not rewrite a shell command, says that the second observer did not apply, and it is never passed silently. What this does not show is a command that ran outside the runner, which is the sandbox's job, or a runner report that was removed, which only the seal's line count can show. A report written before these fields existed cannot be tied to a receipt and is counted apart.
 
 When the session ends, every allowed receipt with no outcome is recorded as `no outcome`, and every receipt that asked you with no outcome is recorded as `no outcome (declined or not run)`. A question you declined and one you approved that then never ran look the same from here, so the line says both. A refused call never runs and has no outcome. An event that cannot be tied to a receipt (no id, an id no receipt has, a second report for one receipt) is recorded as `unbound` with the reason, up to 256 a run, and changes no decision. A report that a refused call ran is kept the same way and named a refused call reported as run, since Claude Code then ran what PrismPath refused. `agent status` prints it and `agent verify` refuses the run for it.
 
@@ -192,9 +194,33 @@ prismpath ledger anchor --cosignatures RUN/receipts.roots.witness.jsonl --out pr
 prismpath ledger rfc3161 --cosignatures RUN/receipts.roots.witness.jsonl --out proofs
 ```
 
+## Keep the home's generation at the witness
+
+Your home signs a floor and an attestation, and every write of them raises a generation. A whole earlier set of those files put back together, or a home emptied and initialised again, still verifies on its own, so the home cannot tell. The witness can, because it keeps the highest generation the home reported.
+
+Ask the witness's operator to pin your authority key for this, or make the witness with it.
+
+```sh
+prismpath witness init --home ~/witness --signer instance.pub --home-authority authority.pub
+```
+
+With the witness already named in `witness.pub` and `witness.url` as above, run `prismpath agent init` once. The home reports its generation, and from then on `init` and `zones set` report each generation before they write it. If the witness does not answer, or finds the home older than it holds (cause `agent:home-generation-older`) or emptied (cause `agent:home-emptied`), they change nothing and say so. `prismpath agent doctor` and `prismpath agent verify` ask the witness live and refuse the same two.
+
+The hook does not ask the witness. It compares the home with the last answer the home kept, so a home put back below that answer refuses every call with the same cause, and an unreachable witness never stops the agent. A set put back together with the kept answer passes the hook until the next `init`, `zones set`, `doctor` or `verify`.
+
+If you restored a backup or moved the home on purpose, tell the witness.
+
+```sh
+prismpath agent witness-reset --reason "restored from last Tuesday's backup"
+```
+
+That signs a reset with your authority key from the generation the witness holds now, and the witness keeps it with the reason. `prismpath agent init --policy FILE --reset-floor` signs one for the floor it discards. A plain lower generation with no reset is refused. Whoever holds your authority key can sign a reset, so a reset in the witness's state with a reason you do not know is the thing to look for.
+
 ## What this does and does not protect you from
 
 The hook decides. On Linux an allowed Bash call is rewritten to run inside a sandbox built from the same policy, so the programs it starts can reach the workspace and the system files they need and nothing else. Claude Code's own Read, Write and Edit tools, and every call on macOS and Windows, run outside any PrismPath sandbox and have the access Claude Code has. A question you approve in Claude Code's prompt runs inside the same sandbox, and the prompt shows the rewritten command. The sandbox is built from what the policy allows, so an approved call that needs more, a push for example, fails inside it.
+
+The sandbox also limits how many processes a command may have at once, `policy.max_processes`. It uses a cgroup the user owns when there is one (under systemd your own `user@UID.service` subtree), a systemd scope when your user manager answers, and the kernel's per user process limit when neither is there. The first two count only the command's processes, so the limit is exact. The last counts all of yours, so other programs of yours that end during the command let it start that many more. The sandbox never writes a cgroup you do not own and never changes a systemd unit.
 
 Inside the sandbox the agent's control files are read only, and the directories that hold them (`.git`, `.claude`, a folder with a CLAUDE.md, a `.venv` with its `pyvenv.cfg`) are held as mount points so they cannot be renamed. A command cannot move `.git` aside and make a new one with its own configuration. Commits, checkouts and other ordinary git work still run. All four starters refuse `git init`, at the root or in any folder, with or without a template. One limit remains. A program other than git, a build script for example, can still create a `.git` in the project or in a folder below it, and your next git command in that folder reads its configuration.
 

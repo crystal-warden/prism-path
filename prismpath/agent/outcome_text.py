@@ -35,3 +35,20 @@ def verify_clause(row: Dict[str, Any]) -> str:
         text += (f", {refused_ran} {REFUSED_RAN_WORDS} (Claude Code ran a call PrismPath refused, so this run is "
                  f"refused)")
     return text + " (counted and last hash sealed, none of them a decision)"
+
+
+def observer_clause(row: Dict[str, Any]) -> str:
+    """The second observer's part of a verify line for one run row (`run_observer.check`): what it matched, what it
+    found with no receipt, or that it did not apply and why. Nothing when the row holds no observer report."""
+    observer = row.get("observer")
+    if not observer:
+        return ""
+    if observer["unmatched"]:
+        from prismpath.ledgers import run_observer
+        return (f"; SECOND OBSERVER REFUSED cause {run_observer.CAUSE}: "
+                + "; ".join(f"the runner reported a command for receipt {item['receipt']} that no receipt allowed "
+                            f"({', '.join(item['problems'])})" for item in observer["unmatched"]))
+    if not observer["applied"]:
+        return f"; second observer did not apply: {observer['note']}"
+    return (f"; second observer: {observer['reports']} commands the runner reported, each matched to a receipt that "
+            f"allowed it by tool use id and command digest, which cannot show a command run outside the runner")

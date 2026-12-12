@@ -30,6 +30,7 @@ import argparse
 import ast
 import json
 import keyword
+import os
 import re
 import subprocess
 import sys
@@ -401,14 +402,16 @@ def main() -> int:
         for token, path in sorted(maps.items()):
             report.append(f'- `encoding.field_paths.{token} = "{path}"` (preflight: `--map {token}={path}`)')
 
-    check_cmd = [sys.executable, str(HERE / "preflight.py"), str(out_path), args.sample, *map_args]
-    report.append("\nFull report: `python -m prismpath.telemetry.preflight " + " ".join(check_cmd[2:]) + "`")
+    check_cmd = [sys.executable, "-m", "prismpath.telemetry.preflight", str(out_path), args.sample, *map_args]
+    report.append("\nFull report: `python -m prismpath.telemetry.preflight " + " ".join(check_cmd[3:]) + "`")
     print("\n".join(report))
 
     if args.no_check or args.sample == "-" or not args.vector_toml:
         return 0
     print("\n## Preflight check on the draft")
-    res = subprocess.run(check_cmd, capture_output=True, text=True)
+    # the package this module was loaded from, so the check runs the same preflight from any working directory
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(HERE.parents[1]), os.environ.get("PYTHONPATH")]))}
+    res = subprocess.run(check_cmd, capture_output=True, text=True, env=env)
     tail = res.stdout[res.stdout.find("## Verdict"):] if "## Verdict" in res.stdout else res.stdout
     print(tail.strip())
     return res.returncode

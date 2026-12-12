@@ -3750,6 +3750,129 @@
     "rationale": "Withholds a shell command that could change protected code through a link the sandbox cannot hold until a person reviews it, enforcing access control (AC-3) and access restrictions for change (CM-5).",
     "does_not_satisfy": "Pauses only shell commands the hook rewrites; processes started without a tool call, approver authentication and the removal of the link remain the deployer's."
    }
+  },
+  "176": {
+   "name": "agent:home-generation-older",
+   "class": "authority",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "Putting back an earlier signed set of an agent home's files reinstates the policy and zones the owner has since replaced."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "ATLAS has no rollback technique. T0081 concerns an agent's own configuration, not the policy that governs it."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-1328",
+     "CWE-294"
+    ],
+    "rationale": "A generation the outside witness holds stops an older valid set of the home's files being accepted again."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "si-7.5"
+    ],
+    "rationale": "Enforces a monotonic generation held outside the home so an older signed policy set cannot be put back to downgrade the home (CM-5), automatically refusing the home when it is found (SI-7(5)).",
+    "does_not_satisfy": "Covers a home that names a witness and is checked at init, zones set, doctor and verify, and at the hook against the last answer cached in the home; the witness's own storage, a deployment that names no witness, and organizational change restrictions (CM-5) and incident alerting (SI-7(5)) remain the deployer's."
+   }
+  },
+  "177": {
+   "name": "agent:home-emptied",
+   "class": "state",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "Emptying an agent home of its floor and initialising it again discards the terms the owner recorded and starts under the defaults."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "ATLAS has no rollback technique. T0081 concerns an agent's own configuration, not the policy that governs it."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-1328",
+     "CWE-294"
+    ],
+    "rationale": "A generation the outside witness holds stops a home that lost its floor being accepted as a new one."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "si-7.5"
+    ],
+    "rationale": "Enforces a monotonic generation held outside the home so a home emptied of its recorded policy cannot be started again as if new (CM-5), automatically refusing it when it is found (SI-7(5)).",
+    "does_not_satisfy": "Covers a home that names a witness and is checked at init, zones set, doctor and verify; a deployment that names no witness, a home whose witness files were also removed, and organizational change restrictions (CM-5) and incident alerting (SI-7(5)) remain the deployer's."
+   }
+  },
+  "178": {
+   "name": "dist:below-threshold",
+   "class": "authority",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "An artifact signed by fewer keys than the authority threshold needs carries the authority of one key where the owner asked for several, so it is not allowed to run."
+   },
+   "mitre_atlas": {
+    "ids": [
+     "AML.T0010.001"
+    ],
+    "rationale": "One stolen authority key is not enough to substitute an artifact where the store asks for several signatures, and the short envelope is refused."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-347"
+    ],
+    "rationale": "Some signatures by trusted keys verify but fewer than the threshold require, so the artifact is not accepted."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "cm-14",
+     "si-7.15"
+    ],
+    "rationale": "Refuses to stage a distribution envelope that has a valid signature from a trusted key but fewer than the threshold the trust store names, enforcing change access restrictions (CM-5), signed component verification (CM-14) and code authentication (SI-7(15)) with more than one signer.",
+    "does_not_satisfy": "Counts distinct pinned raw Ed25519 keys at the enforcement point only; who holds each key, whether the holders are independent, the choice of threshold and host security remain the deployer's."
+   }
+  },
+  "179": {
+   "name": "agent:unreceipted-run",
+   "class": "state",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI02"
+    ],
+    "rationale": "A shell command the per call sandbox's runner reports running with no receipt that allowed it is a tool call that went unrecorded, so the run is not accepted as complete."
+   },
+   "mitre_atlas": {
+    "ids": [
+     "AML.T0053"
+    ],
+    "rationale": "An agent tool invocation the runner saw and the journal never allowed, found by holding the two records against each other."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-778"
+    ],
+    "rationale": "The weakness this cause answers: an action the sandbox ran that the audit record does not hold, so verify fails the run instead of passing a record with a gap."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "au-12"
+    ],
+    "rationale": "Checks that audit records exist for the shell commands the runner ran, enforcing audit record generation (AU-12) by comparing a second observer with the receipts.",
+    "does_not_satisfy": "Shows only commands the runner ran without a receipt; a command run outside the runner, a runner report that was removed, and the organization defined events to audit remain the deployer's and the sandbox's."
+   },
+   "reviewed": "2026-12-11"
   }
  }
 }

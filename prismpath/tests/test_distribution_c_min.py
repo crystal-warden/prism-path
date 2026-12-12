@@ -189,6 +189,8 @@ def _profile_case(case: dict):
         return None
     if trust is None:
         return dict(case)
+    if trust["threshold"] > 1:
+        return None                                  # it keeps one key, and refuses a threshold above one (B12)
     if trust["revoked_envelopes"] or trust["revoked_policies"]:
         return None
     try:
@@ -238,6 +240,18 @@ def test_every_corpus_case_in_the_profile_s_reach_answers_as_recorded(host_check
     assert got["004_members_out_of_order_on_mesh"]["cause"] == "dist:bad-format"
     for name in DECLARED:
         assert got[name]["cause"] in (None, "dist:bad-format")
+
+
+def test_the_profile_refuses_an_authority_threshold_above_one_with_bad_format(host_check_min):
+    """S4, B12. The profile keeps one authority key, so a case whose trust asks for a threshold of 2 or 3 is
+    dist:bad-format and keeps nothing, where the same case at a threshold of 1 answers as recorded."""
+    base = next(reduced for case in full.C_CASES if case["trust"] and case["trust"]["threshold"] == 1
+                and case["expect"]["cause"] is None and (reduced := _profile_case(case)) is not None)
+    assert _run_profile(host_check_min, [base])[base["name"]] == base["expect"]
+    for threshold in (2, 3):
+        raised = dict(base, name=f"{base['name']}_at_{threshold}", trust=dict(base["trust"], threshold=threshold))
+        got = _run_profile(host_check_min, [raised])[raised["name"]]
+        assert got == {"cause": "dist:bad-format", "unchanged": False, "time_floor": None, "envelope_id": None}
 
 
 def test_the_scanner_answers_as_the_python_reader_on_mutated_envelopes(host_check_min):
@@ -541,7 +555,7 @@ def test_a_release_through_the_relay_is_staged_and_committed_by_the_profile(host
 
 
 def test_the_relay_holds_no_key_and_links_no_part_of_the_core():
-    """B10, owner decision 13: the relay's sources include no Ed25519 and no part of the C core, its component builds
+    """B10, design decision 13: the relay's sources include no Ed25519 and no part of the C core, its component builds
     neither, and a relay image built here carries none of their symbols."""
     sources = {path.name: path.read_text(encoding="utf-8") for path in (RELAY / "main").glob("*.[ch]")}
     assert set(sources) == {"relay.c", "relay.h", "relay_main.c"}
@@ -595,7 +609,7 @@ def test_the_avr_prober_reads_the_signature_and_keys_the_board_by_its_bridge(fle
 
 
 def test_a_relay_is_never_run_as_a_pep_and_the_uno_builds_with_make(fleet, tmp_path):
-    """Owner decision 13 in the test rig: a C6 named with --relay runs the relay entry, a family of capability
+    """Design decision 13 in the test rig: a C6 named with --relay runs the relay entry, a family of capability
     `cannot` refuses a checks module that runs it as a PEP, and the Uno's build is the Makefile's."""
     families, probe, run = fleet
     c6 = probe.Board("esp32-c6", "40:4c:ca:00:00:01", "/p/c6", "ESP32-C6")

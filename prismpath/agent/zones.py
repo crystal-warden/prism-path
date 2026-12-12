@@ -91,10 +91,10 @@ import json
 import os
 import stat
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional
 
+from prismpath import canon
 from prismpath.information import contextcloud
 from prismpath.information import contracts as contract_rules
 from prismpath.information.contextcloud import (CACHE_FILE, DEFAULT_BUDGET_S, clean_env, contextcloud_executable,
@@ -214,12 +214,7 @@ def sign(home: Path, doc: Dict[str, Any]) -> None:
     statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": onion_home.key_id(home, "authority"),
                               "sig": signer.sign(ZONE_DOMAIN + data).hex(), "zones_sha256": _sha256(data)}) + b"\n"
     for name, content in ((ZONES_FILE, data), (ATTESTATION_FILE, statement)):
-        target = home / name
-        fd, tmp = tempfile.mkstemp(dir=home, prefix=name + ".")
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, target)
+        canon.durable_write_bytes(home / name, content, mode=0o600)
 
 
 def load(home: Path, policy_image: bytes, workspace: Optional[Path] = None) -> Optional[Dict[str, Any]]:
@@ -275,11 +270,7 @@ def set_local(home: Path, project: Path, index: Optional[Path], program: Mapping
     index = Path(os.path.realpath(index)) if index is not None else project / ".contextcloud" / "index.sqlite"
     settings = {"index": str(index), "program": {"package": str(program["package"]), "path": str(program["path"])},
                 "project": str(project)}
-    fd, tmp = tempfile.mkstemp(dir=home, prefix=LOCAL_SETTINGS + ".")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(settings, handle, sort_keys=True)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, home / LOCAL_SETTINGS)
+    canon.durable_write_bytes(home / LOCAL_SETTINGS, json.dumps(settings, sort_keys=True).encode("utf-8"), mode=0o600)
     return settings
 
 

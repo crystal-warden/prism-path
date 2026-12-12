@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 from prismpath.cli.common import CliError, parse_flow, require_file, require_program
 
@@ -85,6 +86,10 @@ def register(subparsers) -> None:
     evidence_parser.add_argument('--pin-install', dest='pin_install', default=None, metavar='JSON',
                                  help="for a cFS run with an action floor or a fallback policy, your own copy of the "
                                       "install key set its PEP started from, the `install` part of its anchor (RC4)")
+    evidence_parser.add_argument('--pin-witness', dest='pin_witness', default=None, metavar='PUB',
+                                 help="your own copy of the outside witness key (raw 32 bytes, the witness home's "
+                                      "witness.pub); with it a run the witness does not let verify, as `agent "
+                                      "verify` reads it, is refused")
     evidence_parser.add_argument('--json', action='store_true', help='machine readable output')
     evidence_parser.set_defaults(func=evidence_cmd)
 
@@ -96,8 +101,11 @@ def register(subparsers) -> None:
     witness_commands.required = True
     w_init = witness_commands.add_parser('init', help='make a witness home with its own Ed25519 key and print its key id')
     w_init.add_argument('--home', required=True, help='the witness home to make (never a deployment home)')
-    w_init.add_argument('--signer', nargs='+', required=True, metavar='INSTANCE_PUB',
+    w_init.add_argument('--signer', nargs='+', default=[], metavar='INSTANCE_PUB',
                         help='the instance public key(s) whose roots it cosigns (raw 32 bytes, instance.pub)')
+    w_init.add_argument('--home-authority', dest='home_authority', nargs='+', default=[], metavar='AUTHORITY_PUB',
+                        help='the authority public key(s) of the agent homes whose generation it keeps (raw 32 '
+                             'bytes, authority.pub); accepted for a home\'s generation and for nothing else')
     w_init.add_argument('--key', default=None, metavar='PEM',
                         help='use this Ed25519 key instead of a new one; refused when it is an instance or authority key')
     w_init.set_defaults(func=witness_cmd)
@@ -320,13 +328,16 @@ def witness_cmd(args) -> int:
     from prismpath.ledgers import witness_service as ws
     try:
         if args.witness_action == 'init':
-            signers = []
+            signers, authorities = [], []
             for path in args.signer:
                 require_file(path)
                 signers.append(Path(path).read_bytes())
+            for path in args.home_authority:
+                require_file(path)
+                authorities.append(Path(path).read_bytes())
             if args.key:
                 require_file(args.key)
-            made = ws.init(Path(args.home), signers, Path(args.key) if args.key else None)
+            made = ws.init(Path(args.home), signers, Path(args.key) if args.key else None, authorities)
             print(json.dumps(made, indent=1))
             return 0
         if args.witness_action == 'cosign':
@@ -360,18 +371,23 @@ def _load_telemetry():
 def evidence_cmd(args) -> int:
     """`evidence verify RUN`: every check of a signed core run, its receipts replayed through the reference
     kernel; 0 when it verifies, 1 when it is refused, with the first failed check."""
-    from prismpath.ledgers import core_evidence
+    from prismpath.ledgers import core_evidence, witness_reader, witness_service
     if not os.path.isdir(args.run):
         raise CliError(f"{args.run} is not a directory (a core run is a directory)")
     pin_install = getattr(args, "pin_install", None)
-    for pin in (args.pin_authority, args.pin_instance, pin_install):
+    pin_witness = getattr(args, "pin_witness", None)
+    for pin in (args.pin_authority, args.pin_instance, pin_install, pin_witness):
         if pin is not None:
             require_file(pin)
     try:
         summary = core_evidence.verify(args.run, sample=args.sample, seed=args.seed,
                                        pin_authority=args.pin_authority, pin_instance=args.pin_instance,
                                        pin_install=pin_install)
-    except core_evidence.Bad as bad:
+        witness_pin = witness_service.read_pin_file(pin_witness, CliError)
+        standing = witness_reader.require_witness_of_core_run(Path(args.run), None, witness_pin)["status"]
+        if witness_pin is not None:     # a reader that pins no witness sees the output it always saw
+            summary["witness"] = standing
+    except (core_evidence.Bad, witness_reader.WitnessRefusal) as bad:
         if args.json:
             print(json.dumps({"ok": False, "run": args.run, "refused": str(bad)}, indent=1))
         else:
@@ -383,7 +399,7 @@ def evidence_cmd(args) -> int:
         print(f"prismpath evidence: verified {args.run}: decider {summary['decider']}, {summary['receipts']} receipts, "
               f"{summary['images']} image attestations, root statement {summary['root_statement']}, "
               f"{summary['replayed']} replayed through {summary['against']}: {summary['agree']} agree, "
-              f"{summary['disagree']} disagree")
+              f"{summary['disagree']} disagree" + (f", witness {summary['witness']}" if "witness" in summary else ""))
     return 0
 
 

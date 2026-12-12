@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 from prismpath.kernel import canon2
-from prismpath.ledgers import core_evidence, root_statement
+from prismpath.ledgers import core_evidence, root_statement, witness_reader
 from prismpath.onion import keys as onion_keys
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
@@ -172,8 +172,13 @@ def _build_predicate(run: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     return predicate, statement
 
 
-def _export_one(run: Path, keys: Any = None, instance_key: Any = None) -> Dict[str, Any]:
+def _export_one(run: Path, keys: Any = None, instance_key: Any = None, witness_pin: Any = None) -> Dict[str, Any]:
     predicate, _root_stmt = _build_predicate(run)
+    try:
+        witness_reader.require_witness_of_core_run(
+            run, None, None if witness_pin is None else _read_pub_bytes(witness_pin, "witness"))
+    except witness_reader.WitnessRefusal as refusal:
+        raise Bad(str(refusal)) from None
     signer = _find_instance_key(run, keys=keys, instance_key=instance_key)
     subject = [
         {"name": name, "digest": {"sha256": core_evidence.sha256_hex((run / name).read_bytes())}}
@@ -249,10 +254,13 @@ def open_statement(envelope: Any, public_raw: bytes, predicate_type: str) -> Dic
     return statement
 
 
-def export(run_dir: Union[Path, str], keys: Any = None, *, instance_key: Any = None) -> List[Dict[str, Any]]:
-    """Export each sealed core run in `run_dir` as a DSSE envelope carrying an in-toto Statement v1."""
+def export(run_dir: Union[Path, str], keys: Any = None, *, instance_key: Any = None,
+           witness_pin: Any = None) -> List[Dict[str, Any]]:
+    """Export each sealed core run in `run_dir` as a DSSE envelope carrying an in-toto Statement v1. With the reader's
+    own `witness_pin` (a path or the raw key) a run the witness does not let verify is refused as `agent verify`
+    refuses it (`witness_reader`), and with none nothing is asked of a witness."""
     runs = _sealed_runs(Path(run_dir))
-    return [_export_one(run, keys=keys, instance_key=instance_key) for run in runs]
+    return [_export_one(run, keys=keys, instance_key=instance_key, witness_pin=witness_pin) for run in runs]
 
 
 def _read_pub_bytes(value: Any, what: str) -> bytes:

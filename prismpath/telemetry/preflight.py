@@ -33,17 +33,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-HERE = Path(__file__).resolve().parent
-try:
-    import prismpath  # noqa: F401  installed or already on the path: leave sys.path alone
-except ImportError:  # run as a loose script from a clone: make the repo root importable
-    sys.path.insert(0, str(HERE.parent.parent))
-
-from prismpath import canon  # noqa: E402
-from prismpath.telemetry import packed  # noqa: E402
-from prismpath.telemetry import quantizer  # noqa: E402
-from prismpath.telemetry import wire  # noqa: E402
-from prismpath.kernel.parser import parse_file  # noqa: E402
+from prismpath import canon
+from prismpath.telemetry import packed
+from prismpath.telemetry import quantizer
+from prismpath.telemetry import wire
+from prismpath.kernel.parser import parse_file
 
 
 # ----------------------------------------------------------------- event -> reading
@@ -87,8 +81,9 @@ def _cells_desc(partition: quantizer.FieldPartition) -> str:
     if partition.kind == "numeric":
         spans = []
         for cell in partition.cells:
-            lo_val = "-inf" if cell["lo"] is None else str(cell["lo"])
-            hi_val = "+inf" if cell["hi"] is None else str(cell["hi"])
+            # the absent cell of a field that allows absence has no bounds, and is listed as unbounded
+            lo_val = "-inf" if cell.get("lo") is None else str(cell["lo"])
+            hi_val = "+inf" if cell.get("hi") is None else str(cell["hi"])
             spans.append(f"[{lo_val}..{hi_val}]")
         return " ".join(spans)
     if partition.kind == "boolean":
@@ -102,6 +97,10 @@ def _pct(part: int, whole: int) -> str:
 
 
 # ----------------------------------------------------------------- privacy (measured, not asserted)
+class PrivacyAuditRefused(ValueError):
+    """The audit cannot measure a field, so it says so and measures nothing, instead of guessing a width."""
+
+
 def _reconstruction_bound(partition: quantizer.FieldPartition) -> dict:
     """How precisely a raw reading is recoverable from the cell the wire carries. Privacy by
     information loss: the wider the cells, the less an observer (even one holding the policy) can
@@ -115,7 +114,11 @@ def _reconstruction_bound(partition: quantizer.FieldPartition) -> dict:
                 "note": f"{enumerated} enumerated values exact; every other value collapses to the "
                         f"'other' cell (an unbounded set, unrecoverable)"}
     widths, unbounded, singletons = [], 0, 0
-    for cell in partition.cells:
+    for symbol, cell in enumerate(partition.cells):
+        # the absent cell of a field that allows absence has no bounds, so it has no width to measure
+        if partition.absent_symbol == symbol:
+            raise PrivacyAuditRefused(
+                f"the privacy audit cannot measure field `{partition.field}`: its absent cell has no bounds")
         lo_val, hi_val = cell["lo"], cell["hi"]
         if lo_val is None or hi_val is None:
             unbounded += 1
@@ -582,6 +585,9 @@ def main() -> int:
             flow=args.flow,
             sample=args.sample,
         )
+    except PrivacyAuditRefused as refusal:
+        print(refusal)
+        return 1
     finally:
         if lines is not sys.stdin:
             lines.close()

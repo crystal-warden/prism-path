@@ -30,9 +30,11 @@ mod common;
 #[path = "common/dist.rs"]
 mod dist;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use prismpath_hotswap_rs::dist::envelope as env;
-use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
 use prismpath_hotswap_rs::dist::state_record;
 use prismpath_hotswap_rs::dist::statement;
 use prismpath_hotswap_rs::dist::{ArtifactKind, Hex64};
@@ -320,6 +322,47 @@ fn a_release_python_sealed_is_committed_by_the_rust_host_and_its_records_are_acc
     let Some(python) = Python::new("the Rust host PEP against the Python controller") else { return };
     rust_commits_what_python_sealed(&python);
     println!("cross-language distribution: the Python controller accepted the Rust host PEP's records");
+}
+
+/// The Python reader's verdict on a log and the root statements beside it, pinned to one key.
+const PYTHON_AUDIT: &str = r#"
+import json, os, sys
+sys.path.insert(0, os.environ["PP_REPO"])
+from prismpath.ledgers.audit_log import AuditLog
+step = json.loads(open(os.environ["PP_IN"]).read())
+log = AuditLog(step["log"])
+report = log.verify_statements([bytes.fromhex(step["pinned"])])
+print(json.dumps({"events": len(log.events), "verify_log": log.verify_log(), "persisted": log.verify_persisted(),
+                  "status": report["status"], "findings": report.get("findings", []),
+                  "covered": report.get("leaves_covered", report.get("covered"))}))
+"#;
+
+/// The Rust PEP signs its audit log with its instance key after every event, as the Python PEP does, and the
+/// Python reader takes the log and every statement beside it under that key, as does the Rust one.
+#[test]
+fn the_rust_pep_audit_log_is_signed_and_the_python_reader_verifies_it() {
+    let Some(python) = Python::new("the Rust PEP's signed audit log against the Python reader") else { return };
+    let committed = rust_commits_what_python_sealed(&python);
+    let log_path = python.dir.join("rust_host").join("dist").join("audit.log");
+    let pinned = hex::encode(committed.instance.verifying_key().to_bytes());
+    let rust = committed.pep.audit.verify_statements(&[committed.instance.verifying_key().to_bytes().to_vec()]).unwrap();
+    assert_eq!(rust.status, "signed", "{:?}", rust.findings);
+    let said = python.run_script(PYTHON_AUDIT, json!({"log": log_path.to_str().unwrap(), "pinned": pinned}));
+    assert_eq!(said["status"], json!("signed"), "{said}");
+    assert_eq!(said["findings"], json!([]), "{said}");
+    assert_eq!(said["events"], json!(committed.pep.audit.events().len()));
+    assert!(said["verify_log"] == json!(true) && said["persisted"] == json!(true), "{said}");
+    // a statement beside every event: the last one covers the whole log
+    let statements = std::fs::read_to_string(python.dir.join("rust_host").join("dist").join("audit.log.roots.jsonl")).unwrap();
+    assert_eq!(statements.lines().count(), committed.pep.audit.events().len());
+    // a log with an event taken out after signing no longer verifies, in either reader
+    let text = std::fs::read_to_string(&log_path).unwrap();
+    let cut: Vec<&str> = text.lines().skip(1).collect();
+    let altered = python.dir.join("altered.audit.log");
+    std::fs::write(&altered, cut.join("\n") + "\n").unwrap();
+    std::fs::copy(python.dir.join("rust_host").join("dist").join("audit.log.roots.jsonl"), python.dir.join("altered.audit.log.roots.jsonl")).unwrap();
+    let broken = python.run_script(PYTHON_AUDIT, json!({"log": altered.to_str().unwrap(), "pinned": pinned}));
+    assert_eq!(broken["status"], json!("invalid"), "{broken}");
 }
 
 /// case_052, case_085: the reverse. A release the Rust writer sealed under an anchor the Rust writer wrote is stored by

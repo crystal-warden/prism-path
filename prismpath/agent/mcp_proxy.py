@@ -46,7 +46,7 @@ failure, or a receipt that is not durably appended refuses the call. While the p
 handshake (`HANDSHAKE`) is relayed, and every other message is refused, the list methods included; no call is forwarded whose receipt
 `append` did not return. Such a refusal has no core decision, so it names what failed and says that no
 receipt was written. A client line that is not one well formed JSON-RPC message in UTF-8 (not JSON, a JSON
-object with a repeated key anywhere, a bare value) is never forwarded either and is answered with a JSON-RPC
+object with a repeated key anywhere, nesting past 900 levels, a bare value) is never forwarded either and is answered with a JSON-RPC
 error with a null id: a repeated key is how a message could read as `tools/list` here and as `tools/call` to
 a server whose parser keeps the first of two keys. A decided notification (no `id`) is decided and receipted
 the same way and forwarded only when allowed, and a refused notification is dropped; it gets no answer, since a
@@ -79,6 +79,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -98,6 +99,7 @@ from . import policy as policymod
 PROTOCOL_VERSION = "2026-07-28"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 PARSE_ERROR, INVALID_REQUEST = -32700, -32600
+MAX_LINE = 4 * 1024 * 1024   # bytes of a line before its newline; a longer one is answered as a line that does not parse
 REFUSED = -32001           # a server error code of JSON-RPC: PrismPath refused the request
 
 # The client methods with no effect on a resource, relayed with no decision, each with why. The list is closed: a
@@ -130,18 +132,67 @@ class Repeated(ValueError):
     pass
 
 
+class TooDeep(ValueError):
+    """A message nested deeper than `MAX_DEPTH` containers, which no MCP message needs."""
+
+
+# The deepest nesting a message may have. Python's own decoder gives up with a RecursionError near a thousand levels,
+# which is no ValueError and would end the thread that reads the client, so the proxy fixes the limit itself and
+# answers a message past it as one that does not parse. The Rust proxy holds the same number.
+MAX_DEPTH = 900
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _without_surrogates(text: str) -> str:
+    """A string with each lone surrogate read as U+FFFD, as the Rust proxy reads it. The decoder keeps a lone
+    surrogate escape, and no UTF-8 text can hold one, so an answer that echoed it (an `id`) would not encode."""
+    return _LONE_SURROGATE.sub("\ufffd", text)
+
+
 def _pairs(pairs):
     out = {}
     for key, value in pairs:
+        key = _without_surrogates(key)
         if key in out:
             raise Repeated(key)
         out[key] = value
     return out
 
 
+def _settled(message: Any) -> Any:
+    """The decoded message with every string cleaned of lone surrogates, and an error when it is nested too deep. It
+    walks with its own stack, so no depth of message can exhaust the interpreter's."""
+    if isinstance(message, str):
+        return _without_surrogates(message)
+    pending = [(message, 0)]
+    while pending:
+        container, depth = pending.pop()
+        if depth > MAX_DEPTH:
+            raise TooDeep(depth)
+        if isinstance(container, dict):
+            children = container
+        elif isinstance(container, list):
+            children = dict(enumerate(container))
+        else:
+            continue
+        for key, child in children.items():
+            if isinstance(child, str):
+                container[key] = _without_surrogates(child)
+            elif isinstance(child, (dict, list)):
+                pending.append((child, depth + 1))
+            elif depth + 1 > MAX_DEPTH:
+                raise TooDeep(depth + 1)
+    return message
+
+
 def parse_message(line: bytes) -> Any:
-    """The JSON value of one line, strict: UTF-8, one value, no repeated key in any object. Raises ValueError."""
-    return json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
+    """The JSON value of one line, strict: UTF-8, one value, no repeated key in any object, no lone surrogate (each
+    reads as U+FFFD) and nesting no deeper than `MAX_DEPTH`. Raises ValueError."""
+    try:
+        message = json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
+    except RecursionError:
+        raise TooDeep(MAX_DEPTH + 1) from None
+    return _settled(message)
 
 
 @dataclass(frozen=True)
@@ -376,10 +427,39 @@ class Proxy:
         self.to_client(encode_message(rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object or batch")))
 
 
+class TooLong:
+    """What `bounded_lines` yields in place of a line longer than `MAX_LINE`, which it has read to its end and dropped."""
+
+
+def bounded_lines(source: BinaryIO):
+    """The lines of `source`, each as `readline` gives it, with the bytes held at once never past `MAX_LINE` plus the
+    newline: a longer line is dropped as it arrives (its end is read in small pieces and thrown away) and the session goes
+    on with the next one, `TooLong` standing for it."""
+    while True:
+        line = source.readline(MAX_LINE + 1)
+        if not line:
+            return
+        if len(line) <= MAX_LINE or line.endswith(b"\n"):
+            yield line
+            continue
+        while True:
+            piece = source.readline(65536)
+            if not piece or piece.endswith(b"\n"):
+                break
+        yield TooLong()
+
+
+def _too_long(proxy: "Proxy") -> None:
+    proxy.to_client(encode_message(rpc_error(PARSE_ERROR, f"the line is longer than {MAX_LINE} bytes")))
+
+
 def _relay(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
     try:
-        for line in iter(source.readline, b""):
-            proxy.to_client(line)
+        for line in bounded_lines(source):
+            if isinstance(line, TooLong):
+                _too_long(proxy)
+            else:
+                proxy.to_client(line)
     except (OSError, ValueError):
         pass
     finally:
@@ -388,8 +468,11 @@ def _relay(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
 
 def _pump(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
     try:
-        for line in iter(source.readline, b""):
-            proxy.client_line(line)
+        for line in bounded_lines(source):
+            if isinstance(line, TooLong):
+                _too_long(proxy)
+            else:
+                proxy.client_line(line)
     except (BrokenPipeError, OSError, ValueError):
         pass
     finally:

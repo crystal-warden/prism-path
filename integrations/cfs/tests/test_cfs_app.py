@@ -21,6 +21,7 @@ import pytest
 
 from integrations.cfs.prismpath_app.policy import gen_image
 from prismpath.agent.policy import Policy
+from prismpath.distribution.floor_layout import read_layout
 from prismpath.kernel import policy_source
 
 HERE = Path(__file__).resolve().parent
@@ -156,7 +157,10 @@ def test_the_layout_document_the_c_writes_is_the_one_the_ground_seals_floors_for
                     "-I", str(APP / "fsw" / "src"), "-o", str(exe), str(probe)], check=True)
     lines = subprocess.run([str(exe)], capture_output=True, check=True).stdout.splitlines()
     assert lines == [table.layout_document(provision.app_layout(stale)) for stale in (0, 3, 5)]
-    assert b'"reg":2,"role":"proposer","stale":0' in lines[0] and b'"reg":2,"role":"independent","stale":5' in lines[2]
+    assert b'"register":2,"role":"proposer","stale":0' in lines[0]
+    assert b'"register":2,"role":"independent","stale":5' in lines[2]
+    for stale, line in zip((0, 3, 5), lines):
+        assert read_layout(line)["fields"][2]["stale"] == stale          # the Python reader takes the C's bytes
 
 
 # ----------------------------------------------------------------- the kernel against the reference

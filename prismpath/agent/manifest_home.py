@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from prismpath import canon
+
 MANIFEST_DIR = "manifest"
 SUFFIX = ".policy.md"
 DEFAULT_CERTAINTY, DEFAULT_AGREEMENT = "likely", 1
@@ -315,12 +317,26 @@ def next_generation(held: Optional[Floor], attested_generation: int = 1) -> int:
     return max(held.generation if held is not None else 1, attested_generation) + 1
 
 
-def write_floor(home: Path, current: str, generation: int, stream: Optional[str] = None, seq: Optional[int] = None,
-                held: Optional[Floor] = None, accepted_loosening: Tuple[str, ...] = ()) -> Floor:
-    """Write the floor, signed with the home's authority key: `current` in force at `generation` (the attestation
-    written just before carries the same), the stream's seq raised to `seq` (it never falls), and any
-    `accepted_loosening` keys the owner acknowledged for this write. `held` is the floor it replaces, read before any
-    write; none after a reset."""
+def floor_inputs(terms: Optional[Terms], staging: Optional[Path], loosened: List[str], held: Optional[Floor],
+                 named: str) -> Tuple[Optional[str], Optional[int], Tuple[str, ...]]:
+    """(stream, seq, accepted loosening keys) of the floor an `init` writes: the stream and seq of the manifest copy
+    still in `staging` (None for a policy that is no manifest's), and the loosening keys the owner accepted now, else
+    those the floor in force already held when it still names the same manifest."""
+    from prismpath.kernel import policy_manifest
+    stream = seq = None
+    if staging is not None:
+        path = Path(staging) / Path(terms.path).name
+        manifest = policy_manifest.parse(path.read_text(encoding="utf-8"), str(path))
+        stream, seq = manifest.stream, manifest.seq
+    accepted = tuple(loosened) if loosened else (held.accepted_loosening if held is not None and held.current == named
+                                                 else ())
+    return stream, seq, accepted
+
+
+def floor_document(home: Path, current: str, generation: int, stream: Optional[str] = None, seq: Optional[int] = None,
+                  held: Optional[Floor] = None, accepted_loosening: Tuple[str, ...] = ()) -> Tuple[Floor, bytes]:
+    """The floor `write_floor` would write and its bytes, which are the same every time for the same inputs (Ed25519
+    signs deterministically), so a witness can be told the floor's digest before the floor is on disk."""
     from prismpath.kernel import canon2
     from prismpath.onion import keys as onion_keys
     streams = dict(held.streams) if held is not None else {}
@@ -334,8 +350,38 @@ def write_floor(home: Path, current: str, generation: int, stream: Optional[str]
         body["accepted_loosening"] = list(accepted)
     signer = onion_keys.load_signer(_authority(home)[0])
     doc = {**body, "sig": signer.sign(FLOOR_DOMAIN + canon2.dumps(body)).hex()}
-    _atomic(Path(home) / FLOOR_FILE, canon2.dumps(doc) + b"\n")
-    return Floor(streams, generation, current, accepted)
+    return Floor(streams, generation, current, accepted), canon2.dumps(doc) + b"\n"
+
+
+def write_floor(home: Path, current: str, generation: int, stream: Optional[str] = None, seq: Optional[int] = None,
+                held: Optional[Floor] = None, accepted_loosening: Tuple[str, ...] = ()) -> Floor:
+    """Write the floor, signed with the home's authority key: `current` in force at `generation` (the attestation
+    written just before carries the same), the stream's seq raised to `seq` (it never falls), and any
+    `accepted_loosening` keys the owner acknowledged for this write. `held` is the floor it replaces, read before any
+    write; none after a reset."""
+    floor_written, data = floor_document(home, current, generation, stream, seq, held, accepted_loosening)
+    canon.durable_write_bytes(Path(home) / FLOOR_FILE, data, mode=0o600)
+    return floor_written
+
+
+RESET_NOTICE = "manifest.reset.json"   # what `init --reset-floor` discarded, shown by `agent status` until removed
+
+
+def write_reset_notice(home: Path, problem: Optional[str]) -> None:
+    """Keep a notice of a floor reset in the home, for `agent status` to show: when, and what was discarded. `problem`
+    is why the floor did not verify, and None when this write is no reset, which leaves no notice."""
+    import json
+    if problem is None:
+        return
+    floor_path = Path(home) / FLOOR_FILE
+    saved = ""
+    if floor_path.exists():
+        saved = f"{FLOOR_FILE}.discarded.{int(time.time())}"
+        shutil.copy2(floor_path, Path(home) / saved)
+    notice = {"reset_at": int(time.time()), "problem": problem, "discarded_floor_kept_as": saved,
+              "said": "the manifest floor did not verify and was discarded by `prismpath agent init --policy FILE "
+                      "--reset-floor`; the home no longer knows which manifests it recorded before"}
+    canon.durable_write_bytes(Path(home) / RESET_NOTICE, (json.dumps(notice, indent=1, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
 
 
 def held_manifest(home: Path) -> bool:
@@ -357,22 +403,6 @@ def held_manifest(home: Path) -> bool:
         return held is not None
 
 
-def _atomic(path: Path, data: bytes) -> None:
-    """Write `data` to `path` through a temporary file beside it and one rename, mode 0600."""
-    import tempfile
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
-
 def install(home: Path, staging: Path) -> Path:
     """Put the staged copy in `staging` in place of the home's manifest directory. The attestation already names the
     staged copy (the caller writes it first), so a crash between the two renames leaves a home whose attestation names
@@ -392,8 +422,8 @@ def attest(home: Path, image: bytes, manifest_sha256: str, generation: int) -> N
     """Write the home's attestation of `image` again, naming `manifest_sha256` ("" for none) at the floor `generation`,
     through one rename."""
     from prismpath.onion import home as onion_home
-    _atomic(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(
-        home, _bare(image), manifest_sha256=manifest_sha256, generation=generation))
+    canon.durable_write_bytes(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(
+        home, _bare(image), manifest_sha256=manifest_sha256, generation=generation), mode=0o600)
 
 
 def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
@@ -424,6 +454,8 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
         raise ManifestHomeError("the home's attestation is not the one its signed floor says is in force (an "
                                 "attestation from before, or one half written); run `prismpath agent init --policy "
                                 "NAME.policy.md` again")
+    from prismpath.agent import home_witness
+    home_witness.check_cached(home, generation, witness is not None)
     path = recorded_path(home)
     if path is None:
         if attested:
@@ -556,12 +588,16 @@ def _sha256(data: bytes) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- `agent zones set`
-def write_zones(home: Path, image: bytes, names: List[str]) -> Path:
+def write_zones(home: Path, image: bytes, names: List[str], before_write=None) -> Path:
     """`agent zones set` in a home that recorded a manifest: verify the recorded copy (`recorded`), then build a new
     copy beside it with the protected names as its zone file (an `agent.zones` body, `kinds.ZONES_FORMAT`) and their
     path and hash in its text, keep the release's end (a copy that counted `valid_days` from its signing writes that
     end as `policy.expires`, so signing again does not start a new window), sign it with the home's authority key at its
-    own `policy.seq`, write the attestation naming it, and put it in place (`install`). Returns the copy's path."""
+    own `policy.seq`, write the attestation naming it, and put it in place (`install`). Returns the copy's path.
+
+    A home that names a witness reports the new generation and its floor before anything of the home is written, and
+    nothing is written when the witness does not take it. `before_write` is called then, after the witness has, for
+    the caller's own write that must not happen first (the zone file's signing)."""
     import tempfile
     from prismpath import canon
     from prismpath.distribution import kinds
@@ -607,10 +643,20 @@ def write_zones(home: Path, image: bytes, names: List[str]) -> Path:
         flow_authority.sign_flow(str(staging / path.name), manifest.seq, priv, pub)
         held = read_floor(home)
         generation = next_generation(held)
+        accepted = held.accepted_loosening if held is not None else ()
+        _planned, floor_bytes = floor_document(home, new.sha256, generation, new.stream, new.seq, held, accepted)
+        from prismpath.agent import home_witness
+        from prismpath.ledgers import home_generation
+        try:
+            home_witness.report(home, generation, home_generation.floor_sha256(floor_bytes))
+        except home_witness.HomeWitnessError as error:
+            raise ManifestHomeError(str(error)) from None
+        if before_write is not None:
+            before_write()
         attest(home, image, new.sha256, generation)
         final = install(home, staging)
         write_floor(home, new.sha256, generation, new.stream, new.seq, held,
-                    accepted_loosening=held.accepted_loosening if held is not None else ())   # the copy from before is refused
+                    accepted_loosening=accepted)   # the copy from before is refused
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)

@@ -1,6 +1,6 @@
 # The verified classifier: the syntactic half of the governed agent's reading
 
-*Branch `classifier-proof`, 2026-11-17. Companion to [the verified core](spec-verified-core.md). Owner decision
+*Branch `classifier-proof`, 2026-11-17. Companion to [the verified core](spec-verified-core.md). Design decision
 of 2026-11-17: prove the syntactic part, keep the disk facts as observations bounded by the sandbox, and accept
 a narrower grammar where needed (what it does not read is `unknown`, which `agent_default` escalates).*
 
@@ -84,7 +84,7 @@ Unicode ones, so `épkill` inside `sh -c` is now caught.
 
 ### 4.1 The hazard scan (owner decisions, 2026-11-17)
 
-The grammar alone moved hazards outside it from refuse to ask. The owner decided hazards must stay refused, so a
+The grammar alone moved hazards outside it from refuse to ask. It was decided that hazards must stay refused, so a
 Bash command that reads unknown is scanned on its raw text (`claude_code.hazard_scan`, `formal/Classifier/Scan.lean`),
 after the scalar check. The text is first stripped of backslashes and both quotes, so `pk\ill` and `p'k'ill`
 are scanned as the shell joins them. A word is a maximal run of ASCII letters, digits and `_`; a token is a

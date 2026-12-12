@@ -114,7 +114,7 @@ def test_a_grant_read_without_a_verifier():
 def test_demo_policy_compiles_to_the_shipped_image_and_is_registered():
     text = (POLICY / "demo.rules.md").read_text(encoding="utf-8")
     assert policy_source.compile_source(text) + b"\n" == (POLICY / "demo.core.json").read_bytes()
-    assert causes.code("gateway:request-refused") == 131 and max(causes.CODES) == 175
+    assert causes.code("gateway:request-refused") == 131 and max(causes.CODES) == 179
     from prismpath.agent.policy import Policy
     assert sorted(Policy.load(POLICY / "demo.core.json").fields) == sorted(rd.FIELDS)
 
@@ -402,6 +402,18 @@ def test_the_parser_refusing_a_request_reads_unknown_and_is_receipted(gw, upstre
     assert len(rows) == 4
     reading_doc = json.loads(bytes.fromhex(rows[0]["reading"]))
     assert reading_doc["method_class"] == "unknown" and reading_doc["path_class"] == "unknown"
+
+
+def test_a_two_word_request_line_is_refused_and_receipted_at_once_not_after_a_timeout(upstream, home):
+    g = Running(upstream, home, timeout=30.0, deadline=60.0)       # a wait for the rest of the head would outlast the test
+    try:
+        started = time.monotonic()
+        out = g.raw(b"GET /health\r\n", wait=10.0)                    # no blank line follows and the client stays open
+        assert b"403 Forbidden" in out and b'"code":131' in out and time.monotonic() - started < 5
+        assert b"403 Forbidden" in g.raw(b"POST /api/orders/\r\nHost: x\r\n\r\n", wait=10.0)
+    finally:
+        g.close()
+    assert upstream.seen == [] and len(receipts(home)) == 2
 
 
 def test_unsupported_method_and_chunked_bodies_are_refused(gw, upstream):

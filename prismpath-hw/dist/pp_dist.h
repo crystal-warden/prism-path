@@ -66,6 +66,7 @@
 #define PP_CAUSE_SAVE_FAILED 170          /* dist:save-failed */
 #define PP_CAUSE_FLOOR_UNABLE 171         /* dist:floor-unable */
 #define PP_CAUSE_BOUNDS_MISSING 173       /* dist:bounds-missing */
+#define PP_CAUSE_BELOW_THRESHOLD 178      /* dist:below-threshold */
 
 /* ------------------------------------------------------------------ bounds */
 #define PP_MAX_ENVELOPE 2048  /* E6 */
@@ -227,6 +228,9 @@ typedef struct {
     long long fresh;                /* H16, P4: the anchor's `fresh`, the longest lifetime in seconds of a fresh
                                        statement, 0 for freshness off. Provisioning copies it from the anchor, and no
                                        message changes it */
+    long long threshold;            /* S4: the distinct authority keys an envelope needs, 1 to PP_MAX_ENTRIES. The
+                                       anchor sets it and a rotation changes it. A store built by hand with 0 reads as
+                                       1, never as less, so a missing threshold can only be stricter */
 } pp_trust;
 
 /* What a staged release shares (E7). */
@@ -796,8 +800,8 @@ typedef struct pp_install_anchor_s {
 
 /* P2, P4: a trust anchor, `prismpath.dist-trust/1` or `/2`, read into the store it starts, the install member of a /2
  * anchor (`install->present` 0 for none), its stream and its target kind, and its fingerprint, the SHA-256 of its
- * bytes. 0, or PP_CAUSE_NOT_CANONICAL or PP_CAUSE_BAD_FORMAT (a key in a role other than authority, a threshold other
- * than 1, more keys than K5 holds). A /2 anchor's controller key is checked apart from every other key and not held,
+ * bytes. 0, or PP_CAUSE_NOT_CANONICAL or PP_CAUSE_BAD_FORMAT (a key in a role other than authority, a threshold
+ * below 1, above 4, or above the number of keys unless it is 1 (S4), more keys than K5 holds). A /2 anchor's controller key is checked apart from every other key and not held,
  * since this core takes no controller statement (K6, H9), and one with `fresh` other than 0 is refused with
  * PP_CAUSE_BAD_FORMAT, since this core cannot honour freshness (H16). */
 uint8_t pp_read_anchor(const uint8_t *bytes, size_t len, pp_trust *trust, struct pp_install_anchor_s *install,
