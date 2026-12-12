@@ -60,3 +60,6 @@ prismpath-hotswap-rs/tests/test_divergence_holds.rs | home-path | a made up home
 prismpath/portable/gateway_corpus_identity.py | private-address | the made up upstream address of the gateway corpus
 prismpath/portable/conformance/gateway.json | private-address | the made up upstream address of the gateway corpus
 prismpath-hotswap-rs/tests/fixtures/gateway.json | private-address | the made up upstream address of the gateway corpus, the crate copy
+prismpath/policies/statutory_floor.md | learner | the adopted statutory floor, whose bytes a compatibility hash pins; its wording changes only with a new adoption
+prismpath/portable/conformance/safety.json | learner | the adopted floor's text inside the safety corpus, pinned by the same compatibility hash
+prismpath-rs/tests/fixtures/safety.json | learner | the adopted floor's text inside the safety corpus, the crate copy

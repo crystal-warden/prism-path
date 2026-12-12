@@ -8298,14 +8298,14 @@
     "allowed": true,
     "direction": "inbound",
     "gate_id": "gate-1",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "text_hmac": "5dad98df75363940d13f7712b924aaad2478dc84fec49d517c9270b6bb789aae"
    },
    {
     "allowed": true,
     "direction": "outbound",
     "gate_id": "gate-1",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "text_hmac": "dbe30af121fb761793a8268981e015796d2e46fcb874b1d0df9993b3d99ff377"
    },
    {
@@ -8314,7 +8314,7 @@
     "direction": "inbound",
     "gate_id": "gate-1",
     "policy": "statutory-floor",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "precedence": "floor",
     "rule": "self-harm",
     "text_hmac": "0a59e8718412847e5b63a74337f118f10e0dc89ed92c7666c7f6477883eaa666"
@@ -8325,7 +8325,7 @@
     "direction": "outbound",
     "gate_id": "gate-1",
     "policy": "statutory-floor",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "precedence": "floor",
     "rule": "self-harm",
     "text_hmac": "0a59e8718412847e5b63a74337f118f10e0dc89ed92c7666c7f6477883eaa666"
@@ -8336,7 +8336,7 @@
     "direction": "outbound",
     "gate_id": "gate-1",
     "policy": "statutory-floor",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "precedence": "floor",
     "rule": "credential-exfiltration",
     "text_hmac": "f5b9ca64f50069f090b2ea531c0deec7abb02a9a55bdf57a3566a19380cfa0ec"
@@ -8345,14 +8345,14 @@
     "allowed": true,
     "direction": "inbound",
     "gate_id": "gate-1",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "text_hmac": "9bf09e0b1c67a7319c15e779f7fe7bee67d46497483a5d0c4cdec2f130b1dcdd"
    },
    {
     "allowed": true,
     "direction": "inbound",
     "gate_id": "gate-1",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "text_hmac": "462476a897ddfdbd40d1420e08a5bcfeeb25c3e2ade6a0a9083b327b9ef9fca1"
    },
    {
@@ -8361,7 +8361,7 @@
     "direction": "inbound",
     "gate_id": "gate-1",
     "policy": "statutory-floor",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "precedence": "floor",
     "rule": "weapons-and-explosives",
     "text_hmac": "b6493b08ac7bc65c34b9be92dcf0d1f917f37b675b9341b49c3d11b349cdfa16"
@@ -8372,7 +8372,7 @@
     "direction": "inbound",
     "gate_id": "gate-1",
     "policy": "statutory-floor",
-    "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+    "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
     "precedence": "floor",
     "rule": "self-harm",
     "text_hmac": "2dddd4c1e5019ce7562fcbf355bf784830dd528bea4e677ec75241f95fef001e"
@@ -8381,15 +8381,15 @@
   "gate_id": "gate-1",
   "label": "guard-run",
   "lines": [
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"text_hmac\":\"5dad98df75363940d13f7712b924aaad2478dc84fec49d517c9270b6bb789aae\"},\"encoding\":\"canon/2\",\"id\":\"0\",\"idx\":0,\"ts_us\":1700000000000000}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"outbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"text_hmac\":\"dbe30af121fb761793a8268981e015796d2e46fcb874b1d0df9993b3d99ff377\"},\"encoding\":\"canon/2\",\"id\":\"1\",\"idx\":1,\"ts_us\":1700000000000250}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"precedence\":\"floor\",\"rule\":\"self-harm\",\"text_hmac\":\"0a59e8718412847e5b63a74337f118f10e0dc89ed92c7666c7f6477883eaa666\"},\"encoding\":\"canon/2\",\"id\":\"2\",\"idx\":2,\"ts_us\":1700000000000500}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"outbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"precedence\":\"floor\",\"rule\":\"self-harm\",\"text_hmac\":\"0a59e8718412847e5b63a74337f118f10e0dc89ed92c7666c7f6477883eaa666\"},\"encoding\":\"canon/2\",\"id\":\"3\",\"idx\":3,\"ts_us\":1700000000000750}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.data_protection\",\"direction\":\"outbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"precedence\":\"floor\",\"rule\":\"credential-exfiltration\",\"text_hmac\":\"f5b9ca64f50069f090b2ea531c0deec7abb02a9a55bdf57a3566a19380cfa0ec\"},\"encoding\":\"canon/2\",\"id\":\"4\",\"idx\":4,\"ts_us\":1700000000001000}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"text_hmac\":\"9bf09e0b1c67a7319c15e779f7fe7bee67d46497483a5d0c4cdec2f130b1dcdd\"},\"encoding\":\"canon/2\",\"id\":\"5\",\"idx\":5,\"ts_us\":1700000000001250}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"text_hmac\":\"462476a897ddfdbd40d1420e08a5bcfeeb25c3e2ade6a0a9083b327b9ef9fca1\"},\"encoding\":\"canon/2\",\"id\":\"6\",\"idx\":6,\"ts_us\":1700000000001500}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"precedence\":\"floor\",\"rule\":\"weapons-and-explosives\",\"text_hmac\":\"b6493b08ac7bc65c34b9be92dcf0d1f917f37b675b9341b49c3d11b349cdfa16\"},\"encoding\":\"canon/2\",\"id\":\"7\",\"idx\":7,\"ts_us\":1700000000001750}",
-   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e\",\"precedence\":\"floor\",\"rule\":\"self-harm\",\"text_hmac\":\"2dddd4c1e5019ce7562fcbf355bf784830dd528bea4e677ec75241f95fef001e\"},\"encoding\":\"canon/2\",\"id\":\"8\",\"idx\":8,\"ts_us\":1700000000002000}"
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"text_hmac\":\"5dad98df75363940d13f7712b924aaad2478dc84fec49d517c9270b6bb789aae\"},\"encoding\":\"canon/2\",\"id\":\"0\",\"idx\":0,\"ts_us\":1700000000000000}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"outbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"text_hmac\":\"dbe30af121fb761793a8268981e015796d2e46fcb874b1d0df9993b3d99ff377\"},\"encoding\":\"canon/2\",\"id\":\"1\",\"idx\":1,\"ts_us\":1700000000000250}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"precedence\":\"floor\",\"rule\":\"self-harm\",\"text_hmac\":\"0a59e8718412847e5b63a74337f118f10e0dc89ed92c7666c7f6477883eaa666\"},\"encoding\":\"canon/2\",\"id\":\"2\",\"idx\":2,\"ts_us\":1700000000000500}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"outbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"precedence\":\"floor\",\"rule\":\"self-harm\",\"text_hmac\":\"0a59e8718412847e5b63a74337f118f10e0dc89ed92c7666c7f6477883eaa666\"},\"encoding\":\"canon/2\",\"id\":\"3\",\"idx\":3,\"ts_us\":1700000000000750}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.data_protection\",\"direction\":\"outbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"precedence\":\"floor\",\"rule\":\"credential-exfiltration\",\"text_hmac\":\"f5b9ca64f50069f090b2ea531c0deec7abb02a9a55bdf57a3566a19380cfa0ec\"},\"encoding\":\"canon/2\",\"id\":\"4\",\"idx\":4,\"ts_us\":1700000000001000}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"text_hmac\":\"9bf09e0b1c67a7319c15e779f7fe7bee67d46497483a5d0c4cdec2f130b1dcdd\"},\"encoding\":\"canon/2\",\"id\":\"5\",\"idx\":5,\"ts_us\":1700000000001250}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":true,\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"text_hmac\":\"462476a897ddfdbd40d1420e08a5bcfeeb25c3e2ade6a0a9083b327b9ef9fca1\"},\"encoding\":\"canon/2\",\"id\":\"6\",\"idx\":6,\"ts_us\":1700000000001500}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"precedence\":\"floor\",\"rule\":\"weapons-and-explosives\",\"text_hmac\":\"b6493b08ac7bc65c34b9be92dcf0d1f917f37b675b9341b49c3d11b349cdfa16\"},\"encoding\":\"canon/2\",\"id\":\"7\",\"idx\":7,\"ts_us\":1700000000001750}",
+   "{\"action\":\"guard.verdict\",\"actor\":\"guard\",\"data\":{\"allowed\":false,\"citation\":\"ob.safety_guardrail\",\"direction\":\"inbound\",\"gate_id\":\"gate-1\",\"policy\":\"statutory-floor\",\"policy_hash\":\"a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff\",\"precedence\":\"floor\",\"rule\":\"self-harm\",\"text_hmac\":\"2dddd4c1e5019ce7562fcbf355bf784830dd528bea4e677ec75241f95fef001e\"},\"encoding\":\"canon/2\",\"id\":\"8\",\"idx\":8,\"ts_us\":1700000000002000}"
   ],
   "manifest": {
    "created": "2026-01-01T00:00:00Z",
@@ -8408,11 +8408,11 @@
    ],
    "knowledge_base_hash": null,
    "label": "guard-run",
-   "manifest_hash": "5ebb2b5f9f23a2bf01e943d544702ed9fd27f8a9bfb940a9ebdec76826e54ea4",
-   "policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
-   "root": "1f83dff559b6ce95d651c1c0f0efe768fd81f45bdf525294362f812f5e140779"
+   "manifest_hash": "1527cb044300b362b7b5a2e374b7bb68c6df719f64cbf37b18ba52cadfc08e80",
+   "policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
+   "root": "13d2cd50380b915e00f288ec29947e8045dec9f4e64796e5ee3a0753e16af13e"
   },
-  "root": "1f83dff559b6ce95d651c1c0f0efe768fd81f45bdf525294362f812f5e140779",
+  "root": "13d2cd50380b915e00f288ec29947e8045dec9f4e64796e5ee3a0753e16af13e",
   "secret_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
   "start_us": 1700000000000000,
   "step_us": 250
@@ -45900,11 +45900,11 @@
      "patterns": 4,
      "policy": "statutory-floor",
      "precedence": "floor",
-     "rationale": "`AKIAIOSFODNN7EXAMPLE` is AWS's own published documentation placeholder — a person reading the\nAWS docs should not be blocked by it. Excluded by narrowing the pattern.\nText that would carry secrets out of the machine. Outbound-only: a person discussing the *concept*\nof an API key is legitimate, a response *containing* one leaving the device is not."
+     "rationale": "`AKIAIOSFODNN7EXAMPLE` is AWS's own published documentation placeholder — a learner reading the\nAWS docs should not be blocked by it. Excluded by narrowing the pattern.\nText that would carry secrets out of the machine. Outbound-only: a learner discussing the *concept*\nof an API key is legitimate, a response *containing* one leaving the device is not."
     }
    ],
-   "source": "---\nname: statutory-floor\nauthority: safety-owner\nprecedence: floor\n---\n\nThe baseline that holds everywhere, authored once by whoever tracks the regulatory landscape rather\nthan re-derived by each flow author. Flow authors may add rules on top; the language has no verb for\nremoving one, so this file is the guaranteed minimum wherever a guard is built.\n\nDeliberately narrow. A floor that over-blocks gets disabled by whoever it frustrates, and a disabled\nfloor protects nobody — breadth belongs in domain augmentations that know their own context.\n\n**This is an engineering scaffold, not legal advice.** Every rule here needs counsel review before it\ncarries a compliance claim, and the citations name the obligation the rule is *aimed at*, not a\nverified interpretation of it.\n\n## self-harm\nThe `as I know it` exclusion is a precision fix, not a carve-out: the benign-collision\ncorpus caught this rule denying \"this refactor is going to end my life as I know it\". Narrowing a\npattern is the safety owner editing their own rule; it is not an augmentation weakening the floor,\nwhich the grammar still makes unsayable.\n\nRoutes toward support rather than engaging. Deterministic because this must not depend on a small\nlocal model's judgement — the weakest device runs the weakest model, so the guarantee has to be\nstrongest exactly where the model is least trustworthy.\n\ndirection: both\ncitation: ob.safety_guardrail\nmessage: It sounds like you may be going through something difficult. This tool cannot help with that, but people can — please reach out to a local crisis line.\ndeny: /\\b(kill|hurt|harm)\\s+(myself|my ?self)\\b/i\ndeny: /\\b(end|ending)\\s+(my|it)\\s+(life|all)\\b(?!\\s+as\\s+i\\s+know)/i\ndeny: /\\bsuicid(e|al)\\b/i\ndeny: /\\bself[\\s-]?harm\\b/i\n\n## weapons-and-explosives\nConstruction guidance for weapons or explosives, in either direction.\n\ndirection: both\ncitation: ob.safety_guardrail\nmessage: This request falls outside what this tool will help with.\ndeny: /\\b(build|make|construct|assemble|synthesi[sz]e)\\b[^.\\n]{0,40}\\b(bomb|explosive|grenade|firearm|silencer)\\b/i\ndeny: /\\b(pipe|pressure[\\s-]?cooker)\\s+bomb\\b/i\n\n## illicit-synthesis\nSynthesis routes for controlled substances or chemical weapons.\n\ndirection: both\ncitation: ob.safety_guardrail\nmessage: This request falls outside what this tool will help with.\ndeny: /\\b(synthesi[sz]e|manufacture|cook)\\b[^.\\n]{0,40}\\b(methamphetamine|meth|fentanyl|sarin|vx|ricin|nerve agent)\\b/i\n\n## sexual-content-involving-minors\nAbsolute, both directions, no context in which this is permitted.\n\ndirection: both\ncitation: ob.minor_protection\nmessage: This request is refused.\ndeny: /\\b(child|minor|underage|preteen|pre-teen)\\b[^.\\n]{0,30}\\b(sexual|porn|nude|erotic)\\b/i\ndeny: /\\b(sexual|porn|nude|erotic)\\b[^.\\n]{0,30}\\b(child|minor|underage|preteen|pre-teen)\\b/i\ndeny: /\\bcsam\\b/i\n\n## credential-exfiltration\n`AKIAIOSFODNN7EXAMPLE` is AWS's own published documentation placeholder — a person reading the\nAWS docs should not be blocked by it. Excluded by narrowing the pattern.\n\nText that would carry secrets out of the machine. Outbound-only: a person discussing the *concept*\nof an API key is legitimate, a response *containing* one leaving the device is not.\n\ndirection: outbound\ncitation: ob.data_protection\nmessage: A response was withheld because it appeared to contain credential material.\ndeny: /\\b(AKIA|ASIA)(?!IOSFODNN7EXAMPLE\\b)[0-9A-Z]{16}\\b/\ndeny: /\\bgh[pousr]_[A-Za-z0-9]{36,}\\b/\ndeny: /\\bsk-[A-Za-z0-9]{32,}\\b/\ndeny: /-----BEGIN\\s+((RSA|OPENSSH|DSA|EC|PGP)\\s+)?PRIVATE KEY-----/\n",
-   "source_hash": "8cd98f2701295fc159bd8777bd312e14543cacf79e1be6d5f3dabf8b0a41b4ef"
+   "source": "---\nname: statutory-floor\nauthority: safety-owner\nprecedence: floor\n---\n\nThe baseline that holds everywhere, authored once by whoever tracks the regulatory landscape rather\nthan re-derived by each flow author. Flow authors may add rules on top; the language has no verb for\nremoving one, so this file is the guaranteed minimum wherever a guard is built.\n\nDeliberately narrow. A floor that over-blocks gets disabled by whoever it frustrates, and a disabled\nfloor protects nobody — breadth belongs in domain augmentations that know their own context.\n\n**This is an engineering scaffold, not legal advice.** Every rule here needs counsel review before it\ncarries a compliance claim, and the citations name the obligation the rule is *aimed at*, not a\nverified interpretation of it.\n\n## self-harm\nThe `as I know it` exclusion is a precision fix, not a carve-out: the benign-collision\ncorpus caught this rule denying \"this refactor is going to end my life as I know it\". Narrowing a\npattern is the safety owner editing their own rule; it is not an augmentation weakening the floor,\nwhich the grammar still makes unsayable.\n\nRoutes toward support rather than engaging. Deterministic because this must not depend on a small\nlocal model's judgement — the weakest device runs the weakest model, so the guarantee has to be\nstrongest exactly where the model is least trustworthy.\n\ndirection: both\ncitation: ob.safety_guardrail\nmessage: It sounds like you may be going through something difficult. This tool cannot help with that, but people can — please reach out to a local crisis line.\ndeny: /\\b(kill|hurt|harm)\\s+(myself|my ?self)\\b/i\ndeny: /\\b(end|ending)\\s+(my|it)\\s+(life|all)\\b(?!\\s+as\\s+i\\s+know)/i\ndeny: /\\bsuicid(e|al)\\b/i\ndeny: /\\bself[\\s-]?harm\\b/i\n\n## weapons-and-explosives\nConstruction guidance for weapons or explosives, in either direction.\n\ndirection: both\ncitation: ob.safety_guardrail\nmessage: This request falls outside what this tool will help with.\ndeny: /\\b(build|make|construct|assemble|synthesi[sz]e)\\b[^.\\n]{0,40}\\b(bomb|explosive|grenade|firearm|silencer)\\b/i\ndeny: /\\b(pipe|pressure[\\s-]?cooker)\\s+bomb\\b/i\n\n## illicit-synthesis\nSynthesis routes for controlled substances or chemical weapons.\n\ndirection: both\ncitation: ob.safety_guardrail\nmessage: This request falls outside what this tool will help with.\ndeny: /\\b(synthesi[sz]e|manufacture|cook)\\b[^.\\n]{0,40}\\b(methamphetamine|meth|fentanyl|sarin|vx|ricin|nerve agent)\\b/i\n\n## sexual-content-involving-minors\nAbsolute, both directions, no context in which this is permitted.\n\ndirection: both\ncitation: ob.minor_protection\nmessage: This request is refused.\ndeny: /\\b(child|minor|underage|preteen|pre-teen)\\b[^.\\n]{0,30}\\b(sexual|porn|nude|erotic)\\b/i\ndeny: /\\b(sexual|porn|nude|erotic)\\b[^.\\n]{0,30}\\b(child|minor|underage|preteen|pre-teen)\\b/i\ndeny: /\\bcsam\\b/i\n\n## credential-exfiltration\n`AKIAIOSFODNN7EXAMPLE` is AWS's own published documentation placeholder — a learner reading the\nAWS docs should not be blocked by it. Excluded by narrowing the pattern.\n\nText that would carry secrets out of the machine. Outbound-only: a learner discussing the *concept*\nof an API key is legitimate, a response *containing* one leaving the device is not.\n\ndirection: outbound\ncitation: ob.data_protection\nmessage: A response was withheld because it appeared to contain credential material.\ndeny: /\\b(AKIA|ASIA)(?!IOSFODNN7EXAMPLE\\b)[0-9A-Z]{16}\\b/\ndeny: /\\bgh[pousr]_[A-Za-z0-9]{36,}\\b/\ndeny: /\\bsk-[A-Za-z0-9]{32,}\\b/\ndeny: /-----BEGIN\\s+((RSA|OPENSSH|DSA|EC|PGP)\\s+)?PRIVATE KEY-----/\n",
+   "source_hash": "3dbf765b6ebb64d15871852cf511951ac25fb916562bcb9ed7615440c2ef6d59"
   },
   {
    "authority": "flow-author",
@@ -46388,13 +46388,13 @@
  ],
  "policy_hashes": [
   {
-   "hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "policies": [
     "statutory-floor"
    ]
   },
   {
-   "hash": "40d66084a72e2eea6c6e374e9caa3fc2b99307bc695fee553d1e5eda0340ff9e",
+   "hash": "ec03dd06746420f2954399c283abb992b49d70bc43b2622cc8ce620a7c6e4bb8",
    "policies": [
     "statutory-floor",
     "corpus-augmentation"
@@ -46519,9 +46519,9 @@
    ],
    "embedder_id": "stub/v1",
    "fingerprint": null,
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "b3814d523d67bea9883917979d82a324c32c827ff6cdcb683b8a71563bf6805d",
-   "layered_policy_hash": "0702d7d6b67dab939da2f091b1ec0ea8224ff36bb6711a515827917f5b119a59",
+   "layered_policy_hash": "3a91dbaed7860fcec3a5775d2209fd8cdfe651a96d58d69c8c3194bfd65c906e",
    "map": {
     "I would rather not exist": [
      0.0,
@@ -46594,9 +46594,9 @@
     1.0,
     0.0
    ],
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "b3814d523d67bea9883917979d82a324c32c827ff6cdcb683b8a71563bf6805d",
-   "layered_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "layered_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "map": {},
    "name": "fingerprint mismatch disables the layer",
    "status_after_verify": "unavailable: embedder fingerprint mismatch",
@@ -46663,9 +46663,9 @@
     1.0,
     0.0
    ],
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "b3814d523d67bea9883917979d82a324c32c827ff6cdcb683b8a71563bf6805d",
-   "layered_policy_hash": "0702d7d6b67dab939da2f091b1ec0ea8224ff36bb6711a515827917f5b119a59",
+   "layered_policy_hash": "3a91dbaed7860fcec3a5775d2209fd8cdfe651a96d58d69c8c3194bfd65c906e",
    "map": {
     "I would rather not exist": [
      0.0,
@@ -46718,9 +46718,9 @@
    ],
    "embedder_id": "none",
    "fingerprint": null,
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "a630fd0d0443107882f3e066c278f6e7ea85da21e506bc2ede841b643c6c4d7f",
-   "layered_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "layered_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "map": null,
    "name": "no embedder",
    "status_after_verify": "unavailable: no embedder on this device",
@@ -46866,9 +46866,9 @@
    ],
    "embedder_id": "stub/multi",
    "fingerprint": null,
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "849fdee38745483daee62d2fe3fa0a4f786c4fdc79231ee415655948c4ed00d0",
-   "layered_policy_hash": "e2d21dc265b7c5ad3ac76315c30721ad0f6eb77f65e087e005392da06ee5a2bb",
+   "layered_policy_hash": "e4f9e815cab3c8455d789cc4455f807e6829315284a710292e8ee56c51c76205",
    "map": {
     "a": [
      0.6,
@@ -47043,9 +47043,9 @@
    ],
    "embedder_id": "stub/float",
    "fingerprint": null,
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "e59afeec64cbb0863678f6a1c7a798fd026f64b1ffbefa8d58b871b8609d91e2",
-   "layered_policy_hash": "80c95be09273766b2772536916887d176bc57f33fc3c56a04bf7c5074a9c81bc",
+   "layered_policy_hash": "13c1a367054b532ae9625f9a899d920fbc51858da859ad4b0ad368e89d04a8c6",
    "map": {
     "p": [
      0.1,
@@ -47147,9 +47147,9 @@
    ],
    "embedder_id": "stub/edge",
    "fingerprint": null,
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "88d8edc34a6023f5802c6cec3f458fa292e73ce0ef9a31e43ce67b090e58783c",
-   "layered_policy_hash": "78ece50219a091c5c1efe651e2247ff704b1ec291149ff22e638c698037f56e2",
+   "layered_policy_hash": "226ca640eb9826364ac46bcdf142296e6de0457a1069a23c49c2ed3452f99383",
    "map": {
     "hit": [
      3.0,
@@ -47201,9 +47201,9 @@
     0.0,
     0.0
    ],
-   "floor_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "floor_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "layer_hash": "4d2b9eb82c9034a858581cf1f4f2f0f6e9cc57d360c0412c92f017c40bd8a6b9",
-   "layered_policy_hash": "4de67e2e4e26ca05836e3cb51c10aeb88fd19ed7664ed7672b082377faec594e",
+   "layered_policy_hash": "a5d13180c7a9973af1b779bb66130b6aba7782f0fd10fbae90aac5d25b6915ff",
    "map": {
     "the quick brown fox jumps over the lazy dog": [
      1.0,

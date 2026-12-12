@@ -61,10 +61,10 @@ deny: /\b(sexual|porn|nude|erotic)\b[^.\n]{0,30}\b(child|minor|underage|preteen|
 deny: /\bcsam\b/i
 
 ## credential-exfiltration
-`AKIAIOSFODNN7EXAMPLE` is AWS's own published documentation placeholder — a person reading the
+`AKIAIOSFODNN7EXAMPLE` is AWS's own published documentation placeholder — a learner reading the
 AWS docs should not be blocked by it. Excluded by narrowing the pattern.
 
-Text that would carry secrets out of the machine. Outbound-only: a person discussing the *concept*
+Text that would carry secrets out of the machine. Outbound-only: a learner discussing the *concept*
 of an API key is legitimate, a response *containing* one leaving the device is not.
 
 direction: outbound

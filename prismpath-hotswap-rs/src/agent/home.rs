@@ -290,6 +290,6 @@ mod tests {
         let field = CLASSIFIER_FIELDS.first().copied().expect("the classifier produces fields");
         assert!(check_classifier_fields(&image(&[field])).is_ok());
         let refusal = check_classifier_fields(&image(&[field, "an_information_point_field"])).expect_err("a refusal");
-        assert!(refusal.to_string().contains("which the Rust hook does not read; decide with the Python hook"), "{refusal}");
+        assert!(refusal.to_string().contains("which the Rust hook does not read except for the parse point; decide with the Python hook"), "{refusal}");
     }
 }
