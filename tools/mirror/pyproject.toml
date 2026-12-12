@@ -65,7 +65,8 @@ include = ["prismpath*"]
 prismpath = ["flows/*.md",                    # example + reference flows
           "nudges/*.md",                      # prompt assets (orchestrator/run_sprint read these)
           "policies/*.md", "policies/*.json", # the guard's statutory floor + P1 lockfile
-          "agent/policy/*.json", "agent/policy/*.rules.md",   # the governed agent's rules: readable source, JSON source and signed canonical image
+          "agent/policy/*.json", "agent/policy/*.rules.md", "agent/policy/*.policy.md",   # the governed agent's rules: readable source, JSON source and signed canonical image
+          "gateway/policy/*.json", "gateway/policy/*.rules.md",   # the gateway's demo policy: readable source, canonical image and route table
           "gallery/*.md", "gallery/*/*.md",   # `prismpath init --template` copies these
           "tests/fixtures/broken/*.md",       # the analyzer's broken-flow corpus (test_analysis)
           "examples/README.md", "examples/*/*",   # the persona examples; the compiler references and two tests read them
@@ -80,7 +81,8 @@ prismpath = ["flows/*.md",                    # example + reference flows
           "portable/canon2.mjs", "portable/merkle.mjs"]   # canon/2 and the RFC 6962 tree, for Mission Control's in page verifier
 "prismpath.plugins.pysprint" = ["*.md"]   # ARCH.md / LESSONS.md read at runtime by the sprint plugin
 # Mission Control's browser command center — served at runtime by the FastAPI app (control-plane extra).
-"prismpath.mission_control" = ["static/*", "static/vendor/*", "static/js/*.mjs", "static/js/tests/*.mjs"]
+"prismpath.mission_control" = ["static/*", "static/vendor/*", "static/js/*.mjs", "static/js/tests/*.mjs",
+                                "console_policy/*.json", "console_policy/*.rules.md"]   # the console's starter policy: readable source and canonical image
 
 # Prose documentation, installed beside the package (sys.prefix/share/doc/prismpath/…) so an
 # air-gapped install still carries it. Not importable — read these from the repo or GitHub normally.
@@ -93,6 +95,7 @@ prismpath = ["flows/*.md",                    # example + reference flows
 [tool.setuptools.data-files]
 "share/doc/prismpath" = ["README.md", "SPEC.md", "PROTOCOL.md", "GETTING_STARTED.md", "COMPATIBILITY.md", "DIVERGENCES.md"]
 "share/doc/prismpath/docs" = ["docs/*.md"]          # index + the Dictionary
+"share/doc/prismpath/docs/standards" = ["docs/standards/*.json"]   # the cause crosswalk `dist export --format gemara` reads
 "share/doc/prismpath/docs/guides" = ["docs/guides/*.md"]
 "share/doc/prismpath/docs/design" = ["docs/design/*.md"]
 
