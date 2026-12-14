@@ -53,7 +53,7 @@ from prismpath.tests.test_egress_policy import IMAGES, _oracle_allows, oracle, w
 from prismpath.onion import keys as onion_keys
 
 TCP, UDP, ICMP, GRE = 6, 17, 1, 47
-GOVERNED = ("192.168.4.20", "200.1.2.3")
+GOVERNED = ("192.0.2.20", "200.1.2.3")
 DESTS = nf.Destinations.from_object({
     "format": nf.DEST_FORMAT,
     "model_api": {"api.anthropic.com": ["160.79.104.10", "160.79.104.11"],      # a name with several addresses
@@ -225,9 +225,9 @@ def test_too_many_addresses_are_refused_by_the_evaluators_limits_not_truncated()
 # ------------------------------------------------------------------------------- the packet differential
 ADDRESSES = ["160.79.104.10", "160.79.104.11", "128.0.0.1", "93.184.216.34", "10.9.8.7", "223.255.255.254",
              "160.79.104.12", "160.79.104.9", "128.0.0.0", "127.255.255.255", "93.184.216.35", "10.9.8.8", "8.8.8.8",
-             "0.0.0.0", "255.255.255.255", "192.168.4.20"]
+             "0.0.0.0", "255.255.255.255", "192.0.2.20"]
 PORTS = [443, 442, 444, 80, 8443, 22, 1, 65535, 0]
-SOURCES = ["192.168.4.20", "200.1.2.3", "192.168.4.21", "127.255.255.255", "128.0.0.0", "10.9.8.7"]
+SOURCES = ["192.0.2.20", "200.1.2.3", "192.0.2.21", "127.255.255.255", "128.0.0.0", "10.9.8.7"]
 
 
 def _frames():
@@ -266,7 +266,7 @@ def _ipv6_tcp(dst_port, src="fd00::14", dst="2606:4700::6810:84e5"):
 
 def _odd_frames():
     """Frames the front end cannot classify, each with the label the corpus and the tests use for its reason."""
-    ipv4 = net_cert.frame("192.168.4.20", "160.79.104.10", TCP, net_cert.tcp(40000, 443, 0x02))   # an allowed connect
+    ipv4 = net_cert.frame("192.0.2.20", "160.79.104.10", TCP, net_cert.tcp(40000, 443, 0x02))   # an allowed connect
     eth = ipv4[:12]
     return [("ipv6 ethertype", eth + b"\x86\xdd" + b"\x60" + b"\x00" * 60), ("arp", eth + b"\x08\x06" + b"\x00" * 28),
             ("ipv6 tcp 443", _ipv6_tcp(443)), ("ipv6 tcp 80", _ipv6_tcp(80)), ("ipv6 mapped model address", _ipv6_tcp(443, dst="::ffff:160.79.104.10")),
@@ -360,11 +360,11 @@ def test_the_compiled_table_agrees_with_the_oracle_over_the_packet_corpus_and_is
 def test_the_default_policy_passes_exactly_the_model_addresses_on_tcp_443_and_nothing_else(oracle, evaluator, tmp_path):
     edge = nf.project(ALL_IMAGES["default"], DESTS, GOVERNED)
     frames = [(f"{src}>{dst}:{port}/{proto}", net_cert.frame(src, dst, proto, (net_cert.tcp if proto == TCP else net_cert.udp)(40000, port, *([0x02] if proto == TCP else []))))
-              for src in ("192.168.4.20", "192.168.4.21") for dst in ADDRESSES for port in (443, 80) for proto in (TCP, UDP)]
+              for src in ("192.0.2.20", "192.0.2.21") for dst in ADDRESSES for port in (443, 80) for proto in (TCP, UDP)]
     got = dict(zip([label for label, _ in frames], nf.decide_frames(evaluator, edge.ppt, edge.names, [f for _l, f in frames])))
     allowed = {label for label, outcome in got.items() if outcome == "allow"}
-    assert allowed == {f"192.168.4.20>{dst}:443/{TCP}" for dst in ("160.79.104.10", "128.0.0.1")}
-    assert {label for label, outcome in got.items() if outcome == "pass"} == {label for label in got if label.startswith("192.168.4.21")}
+    assert allowed == {f"192.0.2.20>{dst}:443/{TCP}" for dst in ("160.79.104.10", "128.0.0.1")}
+    assert {label for label, outcome in got.items() if outcome == "pass"} == {label for label in got if label.startswith("192.0.2.21")}
 
 
 def test_the_stricter_cases_are_listed_with_their_reasons(oracle, evaluator, tmp_path):
@@ -399,7 +399,7 @@ def test_a_table_that_only_observes_passes_the_frames_it_cannot_classify(evaluat
 
 def test_a_vlan_tagged_allowed_connect_is_dropped_while_the_untagged_one_is_allowed(evaluator):
     edge = nf.project(ALL_IMAGES["default"], DESTS, GOVERNED)
-    plain = net_cert.frame("192.168.4.20", "160.79.104.10", TCP, net_cert.tcp(40000, 443, 0x02))
+    plain = net_cert.frame("192.0.2.20", "160.79.104.10", TCP, net_cert.tcp(40000, 443, 0x02))
     tagged = plain[:12] + b"\x81\x00\x00\x2a" + plain[12:]
     assert nf.decide_frames(evaluator, edge.ppt, edge.names, [plain, tagged]) == ["allow", "drop"]
 
@@ -559,7 +559,7 @@ def test_the_command_line_compiles_signs_and_dry_runs_a_table(tmp_path, evaluato
     keys = pp.keygen(str(tmp_path / "keys"))
     assert nf.main(["compile", str(image), str(dests), str(out), "--pub", keys["public"]]) == 2    # unsigned table: refused
     assert nf.main(["sign-dests", str(dests), "--priv", keys["private"], "--pub", keys["public"], "--expires", "4102444800"]) == 0
-    assert nf.main(["compile", str(image), str(dests), str(out), "--pub", keys["public"], "--source", "192.168.4.20"]) == 0
+    assert nf.main(["compile", str(image), str(dests), str(out), "--pub", keys["public"], "--source", "192.0.2.20"]) == 0
     assert nf.main(["sign", str(out), str(image), "--priv", keys["private"], "--pub", keys["public"], "--stream", "edge/a",
                     "--seq", "3", "--qualification", "e", "--expires", "4102444800", "--widens"]) == 0
     assert sorted(path.name for path in (out / nf.RELEASE_DIR).iterdir()) == [
