@@ -45,7 +45,7 @@ from prismpath.tests.test_distribution_agent_home import (ALLOW_HOSTS, DEFAULT, 
 
 H = canon.sha256_hex
 TCP = 6
-GOVERNED = ("192.168.4.20",)
+GOVERNED = ("192.0.2.20",)
 MODEL, DOCS, SHARED = "160.79.104.10", "93.184.216.34", "160.79.104.11"
 TABLE = {"format": nf.DEST_FORMAT, "model_api": {"api.anthropic.com": [MODEL]},
          "allowed_host": {"docs.example.com": [DOCS]}}
@@ -195,7 +195,7 @@ def test_case_045_a_staged_net_edge_that_is_not_the_compiled_table_is_derived_mi
 def test_an_edge_set_up_for_other_sources_refuses_the_table_compiled_for_these(tmp_path):
     """The governed sources are part of what is compiled, so an edge and its signer must name the same ones: an edge
     governing another source compiles another table and refuses the release with `dist:derived-mismatch`."""
-    elsewhere = EdgePep(tmp_path / "elsewhere", sources=("192.168.4.21",))
+    elsewhere = EdgePep(tmp_path / "elsewhere", sources=("192.0.2.21",))
     assert elsewhere.release(DEFAULT, 1)[-1].cause == "dist:derived-mismatch"
 
 
@@ -271,7 +271,7 @@ def test_the_edge_loads_once_per_table_with_the_floor_written_first_and_a_signed
     assert edge.loader.calls[-1] == ["netupdate", "lo"] and edge.loader.floors[-1] == 1
     edge.pep = edge.open()
     assert len(edge.loader.calls) == 3
-    frames = [_syn(GOVERNED[0], MODEL), _syn(GOVERNED[0], DOCS), _syn("192.168.4.21", DOCS)]
+    frames = [_syn(GOVERNED[0], MODEL), _syn(GOVERNED[0], DOCS), _syn("192.0.2.21", DOCS)]
     assert _decide(evaluator, edge.loader.tables[-1], frames, nf.FLOOR_NODE_NAMES) == ["allow", "drop", "pass"]
     edge.clock.now = EXPIRES
     assert _read(edge, edge.pep.tick()).event == "lapsed"
@@ -500,7 +500,7 @@ def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_th
     assert enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
     assert enforcement_point.send(ceiling(enforcement_point))[-1].event == "install-applied"
     frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS), _syn(GOVERNED[0], MODEL),
-              _syn(GOVERNED[0], FLOOR_B, 80), _syn("192.168.4.21", DOCS)]
+              _syn(GOVERNED[0], FLOOR_B, 80), _syn("192.0.2.21", DOCS)]
     assert enforcement_point.pep.active is None and enforcement_point.loader.calls[-1] == ["netupdate", "lo"]
     assert _floored(evaluator, enforcement_point, frames) == ["floor", "drop", "drop", "drop", "pass"]
     assert enforcement_point.release(DEFAULT, 1)[-1].event == "committed"
